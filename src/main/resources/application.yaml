@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: member-service
+  mongodb:
+    uri: ${MEMBER_MONGODB_URI:mongodb://127.0.0.1:27018/member_service}
+
+server:
+  port: ${MEMBER_SERVER_PORT:8082}
