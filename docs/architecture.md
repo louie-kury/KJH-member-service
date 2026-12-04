@@ -1,0 +1,108 @@
+﻿# Member Service 아키텍처
+
+Member Service는 Auth 계정 UUID에 대응하는 회원 프로필을 MongoDB에 저장하고, Gateway를 통해 들어온 본인 프로필 수정 요청을 처리하는 서비스다.
+
+## 현재 구현
+
+단일 Gradle 모듈 `member-service`를 사용한다. 루트 패키지는 `com.kjh.member`이며, 현재 Java 진입점은 `MemberApplication`이다. Spring MVC와 Spring Data MongoDB를 구성했으며 앱 기동과 로컬 MongoDB 연결까지 검증했다. 프로필 PATCH와 내부 JWT 검증은 다음 구현 범위다.
+
+로컬 포트, MongoDB 연결 설정과 실행 방법은 [README.md](../README.md#로컬-실행)를 참고한다.
+
+## 서비스 경계와 요청 흐름
+
+| 서비스 | 책임 |
+| --- | --- |
+| Auth | 로그인, 계정 UUID 관리, Access JWT 발급 |
+| Gateway | Access JWT 검증, 내부 JWT 발급, Member 라우팅 |
+| Member | 내부 JWT 검증, 인증된 계정의 프로필 수정, MongoDB 저장 |
+
+1. 클라이언트는 Auth에 로그인해 Access JWT를 발급받고 Gateway의 `PATCH /member-service/api/members/me`를 호출한다.
+2. Gateway는 Access JWT를 검증하고 `X-Internal-Token`에 내부 JWT를 담아 Member의 `PATCH /api/members/me`로 전달한다.
+3. Member의 HTTP 인증 경계는 내부 JWT를 검증하고 인증된 계정 UUID를 제공한다. 웹 어댑터는 이 UUID와 수정 요청을 프로필 유스케이스에 전달한다.
+4. 프로필 유스케이스는 전달받은 UUID에 해당하는 프로필에서 요청에 포함된 허용 필드만 갱신한다.
+
+로컬 연동에서는 Auth 테스트 계정과 같은 UUID의 프로필을 미리 저장한다. 수정 가능 필드와 세부 응답 계약은 구현 전에 합의한다. 가입 시 자동 프로필 생성과 운영 배포는 별도 작업이다.
+
+## 헥사고날 패키지 구조
+
+프로필 기능을 추가할 때 `com.kjh.member.profile` 아래에 필요한 패키지만 만든다. 내부 JWT 검증 구현은 `com.kjh.member.security`에 둔다.
+
+[클린 아키텍처 예제](https://github.com/wikibook/clean-architecture-2nd/tree/f6ca95d9cc31b6d25059f4a5b91cdfdd8872a22e/src/main/java/io/reflectoring/buckpal)의 어댑터, 입력·출력 포트, 도메인 모델·서비스 배치를 참고한다. 영속성 구현은 Spring Data MongoDB를 사용한다.
+
+현재 소스에는 `MemberApplication`만 있다. 아래 트리는 프로필 기능을 구현할 때의 패키지 배치 예시다.
+
+```text
+com.kjh.member
+├── MemberApplication.java
+├── security
+└── profile
+    ├── adapter
+    │   ├── in.web
+    │   └── out.mongo
+    └── application
+        ├── domain
+        │   ├── model
+        │   └── service
+        └── port
+            ├── in
+            └── out
+```
+
+| 위치 | 책임 |
+| --- | --- |
+| `profile.adapter.in.web` | 인증 결과에서 받은 계정 UUID와 HTTP 요청에서 변환한 수정 명령을 입력 포트에 전달하고, 결과를 HTTP 응답으로 변환한다. |
+| `profile.application` | 프로필 수정 유스케이스의 진입점과 업무 규칙을 둔다. 전달받은 계정 UUID를 기준으로 수정 요청을 처리한다. |
+| `profile.application.port.out` | 계정 UUID 기준의 프로필 갱신 계약을 정의한다. |
+| `profile.adapter.out.mongo` | MongoDB 문서 매핑과 갱신을 담당한다. 문서 부재와 DB 장애를 구분해 호출자에게 전달한다. |
+| `security` | HTTP 인증 경계에서 JJWT로 내부 JWT를 검증하고 인증된 계정 UUID를 제공한다. |
+
+## 계층별 책임과 의존성
+
+- 컨트롤러는 입력 포트를 호출하고, 애플리케이션은 도메인·내부 모델·출력 포트를 사용한다. MongoDB 어댑터는 출력 포트를 구현한다.
+- 도메인은 불변식과 핵심 업무 규칙을 관리하며, 애플리케이션은 유스케이스의 전제조건과 처리 순서를 관리한다.
+- 도메인은 JDK와 기술 독립적인 도메인 타입을 사용한다. JJWT 의존성은 `security`에 두고, 프로필 애플리케이션과 도메인에는 인증된 계정 UUID만 전달한다. HTTP와 MongoDB의 구체 타입은 해당 어댑터에서 처리한다.
+- 실제 책임이 생길 때 포트와 어댑터를 추가한다.
+
+## 보안 경계
+
+- `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
+- 수정 대상 계정 UUID는 검증된 JWT의 `sub`에서 가져온다. 클라이언트가 헤더나 요청 본문에 전달한 사용자 ID는 인증 근거로 사용하지 않는다.
+- 내부 JWT 검증에 실패하면 프로필 조회·수정 유스케이스를 실행하지 않는다.
+
+## 계층 간 데이터 변환
+
+- 웹 어댑터는 웹 DTO와 유스케이스 입력·결과를 변환한다. 웹 DTO는 HTTP 표현을 담당한다.
+- MongoDB 어댑터는 도메인 모델과 MongoDB 문서 사이의 변환을 담당한다.
+
+## 포트 계약과 실패 처리
+
+- 포트는 필요한 연산과 입력·반환·실패 의미를 정의한다.
+- 출력 어댑터는 기술 예외를 포트에서 정의한 실패 계약으로 변환하고, 애플리케이션은 그 계약에 따라 처리한다.
+
+프로필 수정 유스케이스는 다음 상황을 구분한다.
+
+- 프로필이 존재하고 수정에 성공했다.
+- 대상 프로필이 존재하지 않는다.
+- 요청에 수정할 필드가 없다.
+- 요청값이 유효하지 않다.
+- MongoDB 장애로 갱신을 수행할 수 없다.
+
+수정할 필드가 없는 요청의 허용 여부와 응답은 API 계약에서 확정한다.
+
+## 예외 처리와 API 오류 표현
+
+- 도메인은 업무 불변식 위반을 표현하고, 애플리케이션은 유스케이스 실패를 표현한다. 웹 어댑터의 공통 예외 처리기는 이를 합의된 API 오류 응답으로 변환한다.
+- 오류 응답이 `errorCode`를 제공하면 호출자는 이를 분기 기준으로 사용한다. `message`와 필드별 메시지는 사용자가 이해할 수 있는 존댓말로 작성하고, 내부 예외 메시지와 스택 트레이스는 응답에서 제외한다.
+- API 문서를 제공할 때 실패 조건과 응답 예시를 실제 동작에 맞춘다.
+
+## 트랜잭션 관리
+
+- 프로필 수정은 MongoDB 단일 문서의 원자적 갱신으로 처리한다.
+- 여러 문서에 걸친 일관성이 필요한 경우에만 MongoDB 트랜잭션 도입을 검토한다.
+- 트랜잭션이 필요한 경우 유스케이스의 업무 처리 단위를 기준으로 경계를 설정한다.
+- 외부 시스템 호출이 포함되면 트랜잭션 점유 시간과 실패 시 일관성을 고려한다.
+
+## 의존성 구성
+
+- 필수 의존성은 생성자로 주입한다. 여러 계층에 걸친 명시적 Bean 조립이 필요하면 루트의 `config` 패키지에서 관리하고, 단일 어댑터에 종속된 설정은 해당 어댑터에 둔다.
+- Spring 컨테이너가 Bean의 조회와 생명주기를 관리하고, 업무 코드는 주입받은 의존성을 사용한다.
