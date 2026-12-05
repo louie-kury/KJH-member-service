@@ -1,0 +1,119 @@
+# Member API 계약
+
+이슈 #3의 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
+모든 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
+요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
+
+## API
+
+| 메서드·경로 | 호출 주체 | 성공 |
+| --- | --- | --- |
+| `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
+| `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
+| `PUT /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
+| `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
+
+성공 응답은 Auth와 같은 `code`, `data` 형식을 사용한다. 프로필의 nullable 필드도 응답에 포함한다.
+
+```json
+{
+  "code": 200,
+  "data": {
+    "accountId": "550e8400-e29b-41d4-a716-446655440000",
+    "nickname": "초코보호자",
+    "statusMessage": null,
+    "profileImageUrl": null
+  }
+}
+```
+
+닉네임 조회 응답은 `{"code":200,"data":{"available":true}}`이다. 조회는 닉네임 예약을 보장하지 않는다.
+생성·수정 시 MongoDB의 유일 인덱스가 중복을 최종 판정한다.
+
+## 생성과 재시도
+
+생성 요청은 `{"nickname":"초코보호자"}`이며 UUID는 경로에서 받는다.
+닉네임 외의 계정 정보는 Auth가 관리하며 상태 메시지와 이미지는 `null`로 생성한다.
+
+- 최초 생성은 `201`과 생성한 프로필을 반환한다.
+- 이미 존재하는 UUID는 요청 닉네임이 달라도 기존 프로필을 보존하고 본문 없이 `204`를 반환한다.
+- 다른 UUID의 닉네임과 충돌하면 `409 NICKNAME_ALREADY_EXISTS`를 반환한다.
+- 재시도에서도 인증과 요청 형식을 검증한다.
+- UUID는 MongoDB `_id`에 하이픈이 포함된 표준 문자열로 저장한다.
+
+## 필드와 부분 수정
+
+| 필드 | 규칙 |
+| --- | --- |
+| `nickname` | `[가-힣A-Za-z0-9]{2,10}`. `null` 불가. 대소문자 구분 없이 중복 판정, 표시에는 원문 보존 |
+| `statusMessage` | 문자열 또는 `null`. 최대 100 Unicode 코드 포인트. 빈 문자열 허용 |
+| `profileImageUrl` | 이번에는 조회와 명시적 `null` 초기화만 지원. 문자열 설정·업로드·교체는 후속 범위 |
+
+PATCH는 위 필드 중 하나 이상을 받는다. 생략된 필드는 유지하며 `null`은 상태 메시지·이미지를 비운다.
+닉네임의 공백 제거 등 자동 보정은 하지 않는다. 본인의 닉네임을 대소문자만 바꾸는 수정은 허용한다.
+
+```json
+{
+  "nickname": "새닉네임",
+  "statusMessage": null
+}
+```
+
+잘못된 필드나 닉네임 충돌이 하나라도 있으면 전체 변경을 거부한다.
+MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동시 수정은 각 변경을 보존한다.
+같은 필드를 동시에 수정하면 마지막으로 반영된 값이 남는다.
+빈 객체는 `400 EMPTY_PATCH`이며, 없는 프로필은 자동 생성하지 않고 `404`로 응답한다.
+
+## 내부 JWT
+
+공통으로 HMAC 서명, `iss=gateway`, `aud`의 `member-service` 포함, 필수 `exp`와 만료 여부를 검증한다.
+공유 키는 Gateway와 동일하게 시크릿 문자열의 UTF-8 바이트로 변환한다. Base64 디코딩하지 않는다.
+JJWT의 HMAC 키 길이에 따른 서명 알고리즘 선택과 호환되도록 검증한다.
+
+| 항목 | 사용자 토큰 | Auth 서비스 토큰 |
+| --- | --- | --- |
+| `sub` | 표준 UUID 형식의 계정 식별자 | `auth-service` |
+| `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 |
+| 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 |
+| `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 |
+| 접근 | `GET`, `PATCH /api/members/me` | `profiles:create`는 생성, `nicknames:read`는 중복 조회 |
+
+Gateway는 Auth 전용 서비스 자격을 검증한 뒤 서비스 토큰을 발급해야 한다.
+서비스 토큰의 `sub`는 수정 대상 계정이 아니며, 생성할 UUID는 URL 경로에서 받는다.
+사용자·서비스 토큰으로 서로의 API를 호출할 수 없다. 내부 토큰 헤더가 여러 개여도 거부한다.
+Gateway의 서비스 자격 검증·토큰 발급은 Gateway #25, Auth의 호출 전환은 Auth #40의 구현 범위다.
+
+## 오류
+
+Auth와 같은 `code`, `errorCode`, `message` 형식을 사용하며 필드 검증 오류에만 `details`를 추가한다.
+내부 예외 메시지·스택 트레이스·토큰·시크릿은 응답에 포함하지 않는다.
+
+```json
+{
+  "code": 400,
+  "errorCode": "VALIDATION_FAILED",
+  "message": "입력한 정보를 다시 확인해 주세요.",
+  "details": [
+    {"field": "nickname", "message": "닉네임은 완성된 한글, 영문, 숫자 2~10자로 입력해 주세요."}
+  ]
+}
+```
+
+| 상태 | 오류 코드 | 조건 |
+| --- | --- | --- |
+| `400` | `VALIDATION_FAILED` | 잘못된 JSON·필드·UUID, 필수 쿼리 누락 |
+| `400` | `EMPTY_PATCH` | 수정할 필드 없음 |
+| `401` | `UNAUTHORIZED` | 토큰 누락·중복·서명·발급자·대상·만료·주체 오류 |
+| `403` | `FORBIDDEN` | 유효한 토큰의 호출 신원·권한 불충족 |
+| `404` | `PROFILE_NOT_FOUND` | 본인 프로필 부재 |
+| `409` | `NICKNAME_ALREADY_EXISTS` | 닉네임 중복 |
+| `503` | `SERVICE_UNAVAILABLE` | MongoDB 처리 불가 |
+| `500` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 서버 오류 |
+
+지원하지 않는 미디어 타입 등 그 밖의 HTTP 오류는 원래 상태와 `HTTP_ERROR`를 반환한다.
+
+## 기존 계정 적용
+
+기존 Auth 테스트 계정은 이관하지 않는다. Auth #40 연동 이후 새로 가입하는 계정부터 프로필을 생성한다.
+기존 계정에 Member 프로필이 없다면 조회·수정은 `404 PROFILE_NOT_FOUND`를 반환한다.
+Auth의 기존 닉네임 조회 전환과 MySQL 유일 제약 변경은 Auth #40에서 처리한다.

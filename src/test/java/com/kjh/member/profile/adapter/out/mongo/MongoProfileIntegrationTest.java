@@ -1,0 +1,226 @@
+package com.kjh.member.profile.adapter.out.mongo;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
+import com.kjh.member.profile.adapter.in.web.ProfileController;
+import com.kjh.member.profile.application.domain.model.Nickname;
+import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileChanges;
+import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.domain.service.ProfileService;
+import com.kjh.member.security.InternalTokenFilter;
+import com.kjh.member.security.InternalTokenVerifier;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import org.bson.Document;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
+
+@EnabledIfEnvironmentVariable(named = "MEMBER_MONGO_TEST_URI", matches = ".+")
+class MongoProfileIntegrationTest {
+
+    private static final String SECRET = "member-test-secret-for-hmac-32-bytes";
+    private static MongoClient client;
+    private static MongoTemplate mongo;
+    private static MongoProfileAdapter adapter;
+    private MockMvc mvc;
+
+    @BeforeAll
+    static void connect() {
+        client = MongoClients.create(System.getenv("MEMBER_MONGO_TEST_URI"));
+        // Use a fresh database so no application or existing test-account data is changed.
+        mongo = new MongoTemplate(client, "member_it_" + UUID.randomUUID().toString().replace("-", ""));
+        adapter = new MongoProfileAdapter(mongo);
+        adapter.afterPropertiesSet();
+    }
+
+    @AfterAll
+    static void disconnect() {
+        if (mongo != null) {
+            mongo.getDb().drop();
+        }
+        if (client != null) {
+            client.close();
+        }
+    }
+
+    @BeforeEach
+    void setUp() {
+        mongo.getCollection("profiles").deleteMany(new Document());
+        var service = new ProfileService(adapter);
+        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(service, service))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
+                .build();
+    }
+
+    @Test
+    void preservesExistingProfileOnRetryWithAnotherOrConflictingNickname() {
+        UUID id = UUID.randomUUID();
+        assertTrue(adapter.createIfAbsent(id, new Nickname("Hello")));
+        assertTrue(adapter.createIfAbsent(UUID.randomUUID(), new Nickname("Other")));
+        adapter.update(id, new ProfileChanges(null, true, "keep", false));
+        assertFalse(adapter.createIfAbsent(id, new Nickname("Other")));
+        assertEquals(new Profile(id, "Hello", "keep", null), adapter.find(id).orElseThrow());
+    }
+
+    @Test
+    void enforcesCaseInsensitiveUniquenessAndAtomicPatch() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        adapter.createIfAbsent(first, new Nickname("Hello"));
+        adapter.createIfAbsent(second, new Nickname("Other"));
+        assertTrue(adapter.nicknameExists(new Nickname("hELLo")));
+        ProfileException createConflict = assertThrows(ProfileException.class,
+                () -> adapter.createIfAbsent(UUID.randomUUID(), new Nickname("HELLO")));
+        assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, createConflict.reason());
+        ProfileException updateConflict = assertThrows(ProfileException.class,
+                () -> adapter.update(second, new ProfileChanges(new Nickname("hello"), true, "must not save", true)));
+        assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, updateConflict.reason());
+        assertEquals(new Profile(second, "Other", null, null), adapter.find(second).orElseThrow());
+        assertEquals("HELLO", adapter.update(first, new ProfileChanges(new Nickname("HELLO"), false, null, false))
+                .orElseThrow().nickname());
+    }
+
+    @Test
+    void updatesOnlyIncludedFieldsAndAllowsNullReset() {
+        UUID id = UUID.randomUUID();
+        adapter.createIfAbsent(id, new Nickname("Hello"));
+        mongo.getCollection("profiles").updateOne(new Document("_id", id.toString()),
+                new Document("$set", new Document("profileImageUrl", "https://example.com/existing.png")));
+        Profile changed = adapter.update(id, new ProfileChanges(null, true, "hello", false)).orElseThrow();
+        assertEquals("https://example.com/existing.png", changed.profileImageUrl());
+        assertEquals("Hello", changed.nickname());
+        assertEquals("hello", changed.statusMessage());
+        assertEquals(new Profile(id, "Hello", null, null),
+                adapter.update(id, new ProfileChanges(null, true, null, true)).orElseThrow());
+        assertTrue(adapter.update(UUID.randomUUID(), new ProfileChanges(null, true, "hello", false)).isEmpty());
+    }
+
+    @Test
+    void concurrentCreationHasOneWinnerForSameUuidAndNickname() throws Exception {
+        UUID id = UUID.randomUUID();
+        var executor = Executors.newFixedThreadPool(8);
+        try {
+            List<Callable<Boolean>> retries = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                retries.add(() -> adapter.createIfAbsent(id, new Nickname("RaceName")));
+            }
+            int created = 0;
+            for (var result : executor.invokeAll(retries)) {
+                if (result.get()) {
+                    created++;
+                }
+            }
+            assertEquals(1, created);
+            List<Callable<Boolean>> contenders = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                contenders.add(() -> {
+                    try {
+                        return adapter.createIfAbsent(UUID.randomUUID(), new Nickname("Unique"));
+                    } catch (ProfileException exception) {
+                        assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception.reason());
+                        return false;
+                    }
+                });
+            }
+            created = 0;
+            for (var result : executor.invokeAll(contenders)) {
+                if (result.get()) {
+                    created++;
+                }
+            }
+            assertEquals(1, created);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentDisjointPatchesPreserveBothChanges() throws Exception {
+        UUID id = UUID.randomUUID();
+        adapter.createIfAbsent(id, new Nickname("Hello"));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var results = executor.invokeAll(List.<Callable<Profile>>of(
+                    () -> adapter.update(id,
+                            new ProfileChanges(new Nickname("Changed"), false, null, false)).orElseThrow(),
+                    () -> adapter.update(id, new ProfileChanges(null, true, "hello", false)).orElseThrow()));
+            for (var result : results) {
+                result.get();
+            }
+            assertEquals(new Profile(id, "Changed", "hello", null), adapter.find(id).orElseThrow());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void rejectedHttpRequestsPreserveMongoValues() throws Exception {
+        UUID id = UUID.randomUUID();
+        adapter.createIfAbsent(id, new Nickname("Hello"));
+        String path = "/api/members/me";
+        String body = "{\"statusMessage\":\"must not save\"}";
+        mvc.perform(patch(path).servletPath(path).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        for (String token : new String[] {
+                token(id.toString(), "member-service", "wrong-test-secret-for-hmac-32-bytes", null),
+                token(id.toString(), "board-service", SECRET, null)}) {
+            mvc.perform(patch(path).servletPath(path).header("X-Internal-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnauthorized());
+        }
+        mvc.perform(patch(path).servletPath(path)
+                        .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"!\",\"statusMessage\":\"must not save\"}"))
+                .andExpect(status().isBadRequest());
+        assertEquals(new Profile(id, "Hello", null, null), adapter.find(id).orElseThrow());
+        String internal = "/api/internal/profiles/" + UUID.randomUUID();
+        mvc.perform(put(internal).servletPath(internal)
+                        .header("X-Internal-Token", token("auth-service", "member-service", SECRET, null))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Other\"}"))
+                .andExpect(status().isForbidden());
+        assertEquals(1, mongo.getCollection("profiles").countDocuments());
+        mvc.perform(patch(path).servletPath(path)
+                        .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":\"saved\"}"))
+                .andExpect(status().isOk());
+        assertEquals("saved", adapter.find(id).orElseThrow().statusMessage());
+    }
+
+    private static String token(String subject, String audience, String secret, String scope) {
+        Instant now = Instant.now();
+        var builder = Jwts.builder().issuer("gateway").audience().add(audience).and().subject(subject)
+                .issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(60)));
+        if (scope != null) {
+            builder.claim("scope", scope);
+        }
+        return builder.signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+}

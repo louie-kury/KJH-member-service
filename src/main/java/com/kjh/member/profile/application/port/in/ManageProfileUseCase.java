@@ -1,0 +1,15 @@
+package com.kjh.member.profile.application.port.in;
+
+import com.kjh.member.profile.application.domain.model.Nickname;
+import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileChanges;
+import java.util.UUID;
+
+public interface ManageProfileUseCase {
+
+    boolean create(UUID accountId, Nickname nickname);
+
+    Profile get(UUID accountId);
+
+    Profile update(UUID accountId, ProfileChanges changes);
+}
