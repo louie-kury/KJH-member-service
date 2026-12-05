@@ -1,10 +1,10 @@
 ﻿# Member Service 아키텍처
 
-Member Service는 Auth 계정 UUID에 대응하는 회원 프로필을 MongoDB에 저장하고, Gateway를 통해 들어온 본인 프로필 수정 요청을 처리하는 서비스다.
+Member Service는 Auth 계정 UUID에 대응하는 회원 프로필을 MongoDB에 저장하고, Gateway를 통해 들어온 초기 프로필 생성과 본인 프로필 조회·수정 요청을 처리하는 서비스다.
 
 ## 현재 구현
 
-단일 Gradle 모듈 `member-service`를 사용한다. 루트 패키지는 `com.kjh.member`이며, 현재 Java 진입점은 `MemberApplication`이다. Spring MVC와 Spring Data MongoDB를 구성했으며 앱 기동과 로컬 MongoDB 연결까지 검증했다. 프로필 PATCH와 내부 JWT 검증은 다음 구현 범위다.
+단일 Gradle 모듈 `member-service`를 사용한다. 루트 패키지는 `com.kjh.member`이며, 현재 Java 진입점은 `MemberApplication`이다. Spring MVC와 Spring Data MongoDB를 사용하며 초기 프로필 생성, 본인 조회·수정, 닉네임 중복 조회와 내부 JWT 검증을 구현한다. 상세 계약은 [API 계약](api.md)을 따른다.
 
 로컬 포트, MongoDB 연결 설정과 실행 방법은 [README.md](../README.md#로컬-실행)를 참고한다.
 
@@ -13,15 +13,15 @@ Member Service는 Auth 계정 UUID에 대응하는 회원 프로필을 MongoDB�
 | 서비스 | 책임 |
 | --- | --- |
 | Auth | 로그인, 계정 UUID 관리, Access JWT 발급 |
-| Gateway | Access JWT 검증, 내부 JWT 발급, Member 라우팅 |
-| Member | 내부 JWT 검증, 인증된 계정의 프로필 수정, MongoDB 저장 |
+| Gateway | Access JWT 검증, 내부 JWT 발급, Auth 서비스 자격 검증과 Member 라우팅 |
+| Member | 내부 JWT 검증, 인증된 계정의 프로필 조회·수정, Auth 전용 생성·닉네임 조회, MongoDB 저장 |
 
-1. 클라이언트는 Auth에 로그인해 Access JWT를 발급받고 Gateway의 `PATCH /member-service/api/members/me`를 호출한다.
-2. Gateway는 Access JWT를 검증하고 `X-Internal-Token`에 내부 JWT를 담아 Member의 `PATCH /api/members/me`로 전달한다.
+1. 클라이언트는 Auth에 로그인해 Access JWT를 발급받고 Gateway의 `GET`, `PATCH /member-service/api/members/me`를 호출한다.
+2. Gateway는 Access JWT를 검증하고 `X-Internal-Token`에 내부 JWT를 담아 Member의 `GET`, `PATCH /api/members/me`로 전달한다.
 3. Member의 HTTP 인증 경계는 내부 JWT를 검증하고 인증된 계정 UUID를 제공한다. 웹 어댑터는 이 UUID와 수정 요청을 프로필 유스케이스에 전달한다.
 4. 프로필 유스케이스는 전달받은 UUID에 해당하는 프로필에서 요청에 포함된 허용 필드만 갱신한다.
 
-로컬 연동에서는 Auth 테스트 계정과 같은 UUID의 프로필을 미리 저장한다. 수정 가능 필드와 세부 응답 계약은 구현 전에 합의한다. 가입 시 자동 프로필 생성과 운영 배포는 별도 작업이다.
+Auth는 Gateway가 발급한 서비스 토큰으로 `PUT /api/internal/profiles/{accountId}`를 호출한다. Member는 Auth 신원과 생성 권한을 검증한 뒤 초기 닉네임을 저장한다. 같은 UUID의 재호출은 기존 프로필을 보존한다. 닉네임 중복 조회에는 별도 읽기 권한을 사용한다. Auth 호출 연동과 Gateway 서비스 토큰 발급은 Auth #40·Gateway #25의 범위다. 기존 Auth 테스트 계정은 이관하지 않으며 신규 가입부터 적용한다. 운영 배포는 별도 작업이다.
 
 ## 헥사고날 패키지 구조
 
@@ -29,11 +29,12 @@ Member Service는 Auth 계정 UUID에 대응하는 회원 프로필을 MongoDB�
 
 [클린 아키텍처 예제](https://github.com/wikibook/clean-architecture-2nd/tree/f6ca95d9cc31b6d25059f4a5b91cdfdd8872a22e/src/main/java/io/reflectoring/buckpal)의 어댑터, 입력·출력 포트, 도메인 모델·서비스 배치를 참고한다. 영속성 구현은 Spring Data MongoDB를 사용한다.
 
-현재 소스에는 `MemberApplication`만 있다. 아래 트리는 프로필 기능을 구현할 때의 패키지 배치 예시다.
+아래는 구현된 주요 패키지 배치다. 공통 HTTP 성공·오류 응답과 예외 처리는 `common.adapter.in.web`에 둔다.
 
 ```text
 com.kjh.member
 ├── MemberApplication.java
+├── common.adapter.in.web
 ├── security
 └── profile
     ├── adapter
@@ -65,9 +66,11 @@ com.kjh.member
 
 ## 보안 경계
 
-- `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
+- `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
 - 수정 대상 계정 UUID는 검증된 JWT의 `sub`에서 가져온다. 클라이언트가 헤더나 요청 본문에 전달한 사용자 ID는 인증 근거로 사용하지 않는다.
-- 내부 JWT 검증에 실패하면 프로필 조회·수정 유스케이스를 실행하지 않는다.
+- 내부 JWT 검증에 실패하면 프로필 유스케이스를 실행하지 않는다.
+- 내부 생성·닉네임 조회는 `sub=auth-service`와 각각 `profiles:create`, `nicknames:read` 권한을 검증한다. 서비스 토큰은 본인 API를 호출할 수 없고 사용자 토큰은 내부 API를 호출할 수 없다.
+- 서비스 토큰은 `iat`가 필수이며 미래 발급 시각을 거부하고 유효기간을 최대 60초로 제한한다.
 
 ## 계층 간 데이터 변환
 
@@ -76,7 +79,7 @@ com.kjh.member
 
 ## 포트 계약과 실패 처리
 
-- 포트는 필요한 연산과 입력·반환·실패 의미를 정의한다.
+- 포트는 필요한 연산과 입력·반환·실패 의미를 정의한다. 프로필 관리는 `ManageProfileUseCase`, Auth의 닉네임 조회는 `CheckNicknameAvailabilityUseCase`로 나눈다.
 - 출력 어댑터는 기술 예외를 포트에서 정의한 실패 계약으로 변환하고, 애플리케이션은 그 계약에 따라 처리한다.
 
 프로필 수정 유스케이스는 다음 상황을 구분한다.
@@ -87,7 +90,7 @@ com.kjh.member
 - 요청값이 유효하지 않다.
 - MongoDB 장애로 갱신을 수행할 수 없다.
 
-수정할 필드가 없는 요청의 허용 여부와 응답은 API 계약에서 확정한다.
+수정할 필드가 없는 요청은 `400 EMPTY_PATCH`, 프로필 부재는 `404`, 닉네임 충돌은 `409`, 저장소 장애는 `503`으로 구분한다. 상세 필드 규칙은 [API 계약](api.md)을 따른다.
 
 ## 예외 처리와 API 오류 표현
 
@@ -97,7 +100,9 @@ com.kjh.member
 
 ## 트랜잭션 관리
 
-- 프로필 수정은 MongoDB 단일 문서의 원자적 갱신으로 처리한다.
+- 프로필 수정은 MongoDB 단일 문서의 `findAndModify`로 요청에 포함된 필드만 원자적으로 갱신한다.
+- `nicknameKey` 유일 인덱스로 대소문자 구분 없이 닉네임 중복을 최종 판정한다. 표시용 닉네임 원문은 유지한다.
+- 관련 결정과 대안은 [ADR](adr/0001-profile-api.md)에 기록한다.
 - 여러 문서에 걸친 일관성이 필요한 경우에만 MongoDB 트랜잭션 도입을 검토한다.
 - 트랜잭션이 필요한 경우 유스케이스의 업무 처리 단위를 기준으로 경계를 설정한다.
 - 외부 시스템 호출이 포함되면 트랜잭션 점유 시간과 실패 시 일관성을 고려한다.

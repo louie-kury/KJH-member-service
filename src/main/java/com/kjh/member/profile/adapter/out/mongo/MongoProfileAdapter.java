@@ -1,0 +1,105 @@
+package com.kjh.member.profile.adapter.out.mongo;
+
+import com.kjh.member.profile.application.domain.model.Nickname;
+import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileChanges;
+import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.port.out.ProfileStorePort;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.index.Index;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
+
+    private final MongoTemplate mongo;
+
+    public MongoProfileAdapter(MongoTemplate mongo) {
+        this.mongo = mongo;
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        mongo.indexOps(ProfileDocument.class).createIndex(
+                new Index().on("nicknameKey", Sort.Direction.ASC).unique().named("uk_profile_nickname"));
+    }
+
+    @Override
+    public boolean createIfAbsent(UUID accountId, Nickname nickname) {
+        try {
+            if (mongo.exists(byId(accountId), ProfileDocument.class)) {
+                return false;
+            }
+            mongo.insert(new ProfileDocument(accountId.toString(), nickname.value(), nickname.key(), null, null));
+            return true;
+        } catch (DuplicateKeyException exception) {
+            // A concurrent retry for the same UUID must not become a nickname conflict.
+            if (find(accountId).isPresent()) {
+                return false;
+            }
+            throw new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public Optional<Profile> find(UUID accountId) {
+        try {
+            return Optional.ofNullable(mongo.findById(accountId.toString(), ProfileDocument.class))
+                    .map(ProfileDocument::toProfile);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public Optional<Profile> update(UUID accountId, ProfileChanges changes) {
+        Update update = new Update();
+        if (changes.nickname() != null) {
+            update.set("nickname", changes.nickname().value()).set("nicknameKey", changes.nickname().key());
+        }
+        if (changes.statusMessagePresent()) {
+            update.set("statusMessage", changes.statusMessage());
+        }
+        if (changes.profileImageUrlPresent()) {
+            update.set("profileImageUrl", null);
+        }
+        try {
+            return Optional.ofNullable(mongo.findAndModify(byId(accountId), update,
+                    FindAndModifyOptions.options().returnNew(true), ProfileDocument.class))
+                    .map(ProfileDocument::toProfile);
+        } catch (DuplicateKeyException exception) {
+            throw new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public boolean nicknameExists(Nickname nickname) {
+        try {
+            return mongo.exists(Query.query(Criteria.where("nicknameKey").is(nickname.key())), ProfileDocument.class);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    private static Query byId(UUID accountId) {
+        return Query.query(Criteria.where("_id").is(accountId.toString()));
+    }
+
+    private static ProfileException unavailable(DataAccessException cause) {
+        return new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE, cause);
+    }
+}
