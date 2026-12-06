@@ -17,17 +17,15 @@ import java.lang.annotation.Target;
 @Operation(
         summary = "회원 언팔로우",
         description = """
-                지정한 대상에 대한 본인의 팔로우 관계만 해제합니다. 반대 방향의 관계는 유지합니다.
-                프로필 존재 여부를 검사하지 않으며, 이미 해제된 관계도 204를 반환합니다.
-                요청자는 검증된 내부 JWT로 결정합니다. 요청 본문과 신원 헤더는 사용하지 않습니다.
-                성공 응답에는 본문이 없습니다.
+                로그인한 회원이 상대 회원의 팔로우를 취소합니다. 상대가 나를 팔로우하는 관계는 유지됩니다.
+                이미 취소했거나 상대 프로필이 없어도 성공합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(
         name = "accountId",
         in = ParameterIn.PATH,
-        description = "팔로우 대상의 Auth 계정 UUID입니다.",
+        description = "팔로우를 취소할 회원의 UUID입니다.",
         required = true,
         schema = @Schema(
                 type = "string",
@@ -36,7 +34,7 @@ import java.lang.annotation.Target;
 )
 @ApiResponse(
         responseCode = "204",
-        description = "요청한 관계 상태를 유지합니다. 재요청도 성공하며 응답 본문은 없습니다.",
+        description = "팔로우 취소 완료. 이미 취소했어도 성공하며 응답 본문은 없습니다.",
         content = @Content
 )
 @ApiResponse(

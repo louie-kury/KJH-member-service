@@ -15,7 +15,7 @@ final class FollowWebMapper {
             }
             return uuid;
         } catch (IllegalArgumentException exception) {
-            throw new ValidationException("accountId", "올바른 계정 UUID를 입력해 주세요.");
+            throw new ValidationException("accountId", "회원 UUID 형식을 확인해 주세요.");
         }
     }
 }

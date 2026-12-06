@@ -18,9 +18,8 @@ import java.lang.annotation.Target;
 @Operation(
         summary = "초기 프로필 생성",
         description = """
-                회원가입 시 Auth 서비스가 호출합니다. 프런트에서 직접 호출하지 않습니다.
-                계정 UUID와 닉네임으로 프로필을 생성하며, 상태 메시지·이미지는 null로 시작합니다.
-                최초 생성은 201, 이미 프로필이 있으면 기존 값을 유지하고 본문 없이 204를 반환합니다.
+                회원가입 시 Auth 서비스가 프로필을 생성합니다. 프런트에서 직접 호출하지 않습니다.
+                이미 프로필이 있으면 기존 정보를 유지합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")

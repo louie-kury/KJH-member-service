@@ -17,9 +17,8 @@ import java.lang.annotation.Target;
 @Operation(
         summary = "닉네임 사용 가능 여부 조회",
         description = """
-                Auth 서비스 전용 API입니다. 프런트는 Auth의 닉네임 중복 확인 API를 호출합니다.
-                영문 대소문자를 구분하지 않으며, 사용 가능하면 data.available은 true, 중복이면 false입니다.
-                닉네임을 예약하지 않으므로 가입 시점에 중복 오류가 발생할 수 있습니다.
+                Auth 서비스가 닉네임 중복을 확인합니다. 프런트는 Auth의 중복 확인 API를 호출합니다.
+                영문 대소문자는 구분하지 않습니다. 사용 가능해도 가입 시 다시 확인합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")

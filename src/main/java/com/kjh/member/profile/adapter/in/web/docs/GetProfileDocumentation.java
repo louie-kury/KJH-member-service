@@ -15,8 +15,7 @@ import java.lang.annotation.Target;
 @Operation(
         summary = "내 프로필 조회",
         description = """
-                로그인한 회원의 프로필을 조회합니다. 회원 ID를 별도로 입력하지 않습니다.
-                설정하지 않은 상태 메시지·프로필 이미지는 null이며, 프로필이 없으면 404를 반환합니다.
+                로그인한 회원의 프로필을 조회합니다. 프로필이 없으면 404를 반환합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")

@@ -9,7 +9,7 @@ import java.util.UUID;
 @Schema(requiredProperties = {"items", "nextCursor"})
 public record FollowPageResponse(List<Member> items,
         @Schema(
-                description = "다음 요청의 cursor로 전달합니다. 마지막 페이지는 null입니다.",
+                description = "다음 조회에 사용할 cursor입니다. 마지막 페이지는 null입니다.",
                 types = {"string", "null"}
         ) String nextCursor) {
 
@@ -20,13 +20,13 @@ public record FollowPageResponse(List<Member> items,
 
     @Schema(requiredProperties = {"accountId", "createdAt", "nickname", "profileImageUrl"})
     public record Member(UUID accountId,
-            @Schema(description = "이 팔로우 관계가 생성된 UTC 시각입니다. 밀리초 정밀도입니다.") Instant createdAt,
+            @Schema(description = "팔로우한 시각입니다. UTC 기준입니다.") Instant createdAt,
             @Schema(
-                    description = "상대 회원의 닉네임입니다. 프로필이 없으면 null입니다.",
+                    description = "상대 닉네임입니다. 프로필이 없으면 null입니다.",
                     types = {"string", "null"}
             ) String nickname,
             @Schema(
-                    description = "상대 회원의 프로필 이미지 URL입니다. 이미지 또는 프로필이 없으면 null입니다.",
+                    description = "상대 프로필 이미지 URL입니다. 없으면 null입니다.",
                     types = {"string", "null"}
             ) String profileImageUrl) {}
 }

@@ -161,7 +161,7 @@ class FollowApiTest {
                 .andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
         mvc.perform(user(post(path), path)).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.errorCode").value("SERVICE_UNAVAILABLE"))
-                .andExpect(jsonPath("$.message").value("일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."));
+                .andExpect(jsonPath("$.message").value("요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."));
         when(follows.unfollow(accountId, targetId))
                 .thenThrow(new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE));
         mvc.perform(user(delete(path), path)).andExpect(status().isServiceUnavailable());

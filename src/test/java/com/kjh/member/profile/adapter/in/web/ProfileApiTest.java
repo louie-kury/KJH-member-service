@@ -103,7 +103,7 @@ class ProfileApiTest {
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.details[0].field").value("profileImageUrl"))
                 .andExpect(jsonPath("$.details[0].message").value(
-                        "프로필 이미지는 null로만 초기화할 수 있습니다. 이미지 URL 설정은 지원하지 않습니다."));
+                        "이미지는 null로만 삭제할 수 있습니다."));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("EMPTY_PATCH"))

@@ -19,7 +19,8 @@ public final class ProfileSchemas {
     )
     public record NicknameAvailabilityResult(int code, Availability data) {}
 
-    public record Availability(boolean available) {}
+    public record Availability(
+            @Schema(description = "사용 가능하면 true, 중복이면 false입니다.") boolean available) {}
 
     @Schema(
             name = "CreateProfileRequest",
@@ -45,12 +46,12 @@ public final class ProfileSchemas {
                     pattern = "[가-힣A-Za-z0-9]{2,10}"
             ) String nickname,
             @Schema(
-                    description = "생략하면 유지하고 null은 비웁니다. 최대 100 Unicode 코드 포인트입니다.",
+                    description = "생략하면 유지하고 null이면 지웁니다. 최대 100자입니다.",
                     example = "산책 중입니다.",
                     types = {"string", "null"}
             ) String statusMessage,
             @Schema(
-                    description = "생략하면 유지합니다. 현재는 null로 초기화만 가능합니다.",
+                    description = "생략하면 유지하고 null이면 삭제합니다. URL 설정은 지원하지 않습니다.",
                     types = "null"
             ) String profileImageUrl) {}
 }

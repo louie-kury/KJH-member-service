@@ -17,17 +17,15 @@ import java.lang.annotation.Target;
 @Operation(
         summary = "회원 팔로워 목록 조회",
         description = """
-                해당 회원을 팔로우하는 회원들의 UUID·팔로우 시각·닉네임·프로필 이미지를 반환합니다.
-                로그인한 사용자는 다른 회원의 목록과 수도 조회할 수 있습니다. 조회 대상 프로필이 없으면 404입니다.
-                생성 시각과 관계 ID 내림차순으로 정렬합니다. nextCursor를 다음 요청의 cursor로 전달합니다.
-                마지막 페이지는 nextCursor가 null입니다. cursor는 서버가 반환한 값을 그대로 사용해 주세요.
+                이 회원을 팔로우하는 사람을 최근 팔로우한 순서로 조회합니다.
+                로그인 후 다른 회원의 목록도 볼 수 있습니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(
         name = "accountId",
         in = ParameterIn.PATH,
-        description = "조회할 회원의 Auth 계정 UUID입니다.",
+        description = "조회할 회원의 UUID입니다.",
         required = true,
         schema = @Schema(
                 type = "string",
@@ -37,7 +35,7 @@ import java.lang.annotation.Target;
 @Parameter(
         name = "limit",
         in = ParameterIn.QUERY,
-        description = "한 페이지의 최대 회원 수입니다.",
+        description = "조회 개수입니다. 기본 20개, 최대 100개입니다.",
         schema = @Schema(
                 type = "integer",
                 minimum = "1",
@@ -48,7 +46,7 @@ import java.lang.annotation.Target;
 @Parameter(
         name = "cursor",
         in = ParameterIn.QUERY,
-        description = "직전 페이지가 반환한 nextCursor입니다. 첫 요청에서는 생략합니다.",
+        description = "이전 응답의 nextCursor입니다. 첫 조회에서는 생략합니다.",
         schema = @Schema(type = "string")
 )
 @ApiResponse(
