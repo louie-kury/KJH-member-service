@@ -64,6 +64,23 @@ com.kjh.member
 - 도메인은 JDK와 기술 독립적인 도메인 타입을 사용한다. JJWT 의존성은 `security`에 두고, 프로필 애플리케이션과 도메인에는 인증된 계정 UUID만 전달한다. HTTP와 MongoDB의 구체 타입은 해당 어댑터에서 처리한다.
 - 실제 책임이 생길 때 포트와 어댑터를 추가한다.
 
+## 팔로우 저장·도메인 (#7)
+
+`com.kjh.member.follow`도 입력 포트, 도메인 서비스·모델, 출력 포트, MongoDB 어댑터로 나눈다.
+`FollowService`는 기존 `ProfileStorePort`로 요청자와 대상 프로필의 존재를 확인하고,
+`FollowStorePort`로 관계를 생성·삭제한다. 자기 자신 팔로우는 저장 전에 거부한다.
+팔로우·언팔로우 재요청은 성공으로 처리하며 반환값은 실제 관계 변경 여부를 나타낸다.
+언팔로우는 프로필 존재 검사 없이 지정한 방향의 관계만 삭제한다.
+
+`follows` 컬렉션은 MongoDB가 생성하는 `_id`와 `followerId`, `followingId`, `createdAt`을 저장한다.
+UUID는 표준 문자열로, 생성 시각은 `Instant`에 대응하는 BSON Date로 저장한다.
+`(followerId, followingId)` 유니크 인덱스와 두 필드의 동등 조건 upsert로 중복·동시 생성을 방지한다.
+생성 시각은 `$setOnInsert`로 최초 생성 때만 기록하며, 재요청은 기존 시각을 보존한다.
+해제 후 다시 팔로우하면 새 생성 시각을 기록한다. 인덱스 생성 실패는 앱 시작을 실패시킨다.
+
+이번 단계는 저장·도메인만 구현한다. HTTP API·인증 경로 확장과 양방향 목록·수 조회는 후속 단계다.
+차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다.
+
 ## 보안 경계
 
 - `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
