@@ -1,5 +1,6 @@
 package com.kjh.member.common.adapter.in.web;
 
+import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +33,16 @@ public final class GlobalExceptionHandler {
             case NICKNAME_ALREADY_EXISTS -> error(409, exception.reason().name(),
                     "이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.");
             case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 한 개 이상 입력해 주세요.");
+            case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
+                    "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+        };
+    }
+
+    @ExceptionHandler(FollowException.class)
+    ResponseEntity<ErrorResponse> follow(FollowException exception) {
+        return switch (exception.reason()) {
+            case SELF_FOLLOW -> error(400, exception.reason().name(), "자기 자신은 팔로우할 수 없습니다.");
+            case MEMBER_NOT_FOUND -> error(404, exception.reason().name(), "요청자 또는 대상 회원의 프로필을 찾을 수 없습니다.");
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
                     "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         };

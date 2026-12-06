@@ -91,6 +91,33 @@ class SwaggerDiscoveryIntegrationTest {
     }
 
     @Test
+    void documentsFollowMethodsIdentityAndEmptySuccessResponses() throws Exception {
+        JsonNode document = JSON.readTree(get("/api/docs").body());
+        JsonNode path = document.at("/paths/~1api~1members~1me~1following~1{accountId}");
+        assertThat(path.path("put").isMissingNode()).isTrue();
+        for (String method : new String[] {"post", "delete"}) {
+            JsonNode operation = path.path(method);
+            assertThat(operation.path("security").get(0).path("internalToken").isArray()).isTrue();
+            assertThat(operation.path("parameters").size()).isEqualTo(1);
+            JsonNode target = operation.path("parameters").get(0);
+            assertThat(target.path("name").asString()).isEqualTo("accountId");
+            assertThat(target.path("in").asString()).isEqualTo("path");
+            assertThat(target.path("required").asBoolean()).isTrue();
+            assertThat(target.at("/schema/format").asString()).isEqualTo("uuid");
+            assertThat(operation.path("requestBody").isMissingNode()).isTrue();
+            assertThat(operation.at("/responses/204").isMissingNode()).isFalse();
+            assertThat(operation.at("/responses/204/content").isMissingNode()).isTrue();
+            for (String status : new String[] {"400", "401", "403", "503"}) {
+                assertThat(operation.path("responses").has(status)).isTrue();
+            }
+        }
+        assertThat(path.at("/post/responses/404/$ref").asString()).endsWith("/MemberNotFound");
+        assertThat(path.at("/delete/responses/404").isMissingNode()).isTrue();
+        assertThat(document.at("/components/responses/MemberNotFound/content/application~1json"
+                + "/examples/response/value/errorCode").asString()).isEqualTo("MEMBER_NOT_FOUND");
+    }
+
+    @Test
     void servesSwaggerConfigurationAndUiAssetsWithoutAnInternalToken() throws Exception {
         var config = get("/api/docs/swagger-config");
         assertThat(config.statusCode()).isEqualTo(200);

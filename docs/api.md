@@ -1,9 +1,10 @@
 # Member API 계약
 
-이슈 #3의 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
+이슈 #3의 프로필과 #7의 팔로우 변경 API 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
 아래 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
 인증 없이 조회하는 OpenAPI·Swagger 문서와 접속 방법은 [README](../README.md#내-pc-swagger)를 참고한다.
-요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
+프로필 API의 요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
+팔로우·언팔로우는 요청 본문을 사용하지 않으며, 본문이 전달되어도 회원 신원이나 대상을 결정하는 데 사용하지 않는다.
 
 ## API
 
@@ -11,6 +12,8 @@
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
 | `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
+| `POST /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `204`, 본문 없음 |
+| `DELETE /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `204`, 본문 없음 |
 | `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
 
@@ -65,6 +68,29 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 같은 필드를 동시에 수정하면 마지막으로 반영된 값이 남는다.
 빈 객체는 `400 EMPTY_PATCH`이며, 없는 프로필은 자동 생성하지 않고 `404`로 응답한다.
 
+## 팔로우·언팔로우 (#7)
+
+`accountId`는 대상 회원의 Auth 계정 UUID다. 대소문자와 관계없이 하이픈을 포함한 표준 UUID 형식만 허용한다.
+요청자는 검증된 내부 JWT의 `sub`로 결정한다. `X-Account-Id`, 쿼리·본문의 회원 ID는 사용하지 않는다.
+
+- `POST`는 요청자·대상 프로필이 모두 존재할 때 관계를 생성한다. 자기 자신은 팔로우할 수 없다.
+- 이미 팔로우 중이면 기존 관계와 최초 생성 시각을 유지하고 `204`를 반환한다.
+- `DELETE`는 본인이 대상을 팔로우하는 관계만 삭제한다. 반대 방향과 다른 회원의 관계는 유지한다.
+- 이미 해제된 관계도 `204`다. 삭제는 프로필 존재 여부를 검사하지 않는다.
+- 해제 후 다시 팔로우하면 새 관계와 생성 시각을 기록한다. 생성 시각은 MongoDB의 밀리초 정밀도다.
+
+| 조건 | 응답 |
+| --- | --- |
+| 잘못된 대상 UUID | `400 VALIDATION_FAILED`, `details[].field=accountId` |
+| 자기 자신 팔로우 | `400 SELF_FOLLOW` |
+| 팔로우 시 요청자 또는 대상 프로필 부재 | `404 MEMBER_NOT_FOUND` |
+| 내부 JWT 누락·중복·서명·만료·발급자·대상·주체 검증 실패 | `401 UNAUTHORIZED` |
+| 서비스 토큰 또는 허용되지 않은 경로·메서드 | `403 FORBIDDEN` |
+| 저장소 실패 | `503 SERVICE_UNAVAILABLE` |
+
+성공 응답은 JSON을 포함하지 않는다. 오류는 기존 `code`, `errorCode`, `message`, 선택적 `details` 형식을 따른다.
+차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다. 목록·수 조회는 후속 단계다.
+
 ## 내부 JWT
 
 공통으로 HMAC 서명, `iss=gateway`, `aud`의 `member-service` 포함, 필수 `exp`와 만료 여부를 검증한다.
@@ -77,7 +103,7 @@ JJWT의 HMAC 키 길이에 따른 서명 알고리즘 선택과 호환되도록 
 | `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 |
 | 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 |
 | `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 |
-| 접근 | `GET`, `PATCH /api/members/me` | `profiles:create`는 생성, `nicknames:read`는 중복 조회 |
+| 접근 | `GET`, `PATCH /api/members/me`와 `POST`, `DELETE /api/members/me/following/{accountId}` | `profiles:create`는 생성, `nicknames:read`는 중복 조회 |
 
 Gateway는 Auth 전용 서비스 자격을 검증한 뒤 서비스 토큰을 발급해야 한다.
 서비스 토큰의 `sub`는 수정 대상 계정이 아니며, 생성할 UUID는 URL 경로에서 받는다.
