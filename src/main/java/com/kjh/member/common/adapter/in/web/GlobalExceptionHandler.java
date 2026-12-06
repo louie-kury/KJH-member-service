@@ -1,5 +1,6 @@
 package com.kjh.member.common.adapter.in.web;
 
+import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,6 +9,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public final class GlobalExceptionHandler {
@@ -17,12 +19,13 @@ public final class GlobalExceptionHandler {
     @ExceptionHandler(ValidationException.class)
     ResponseEntity<ErrorResponse> validation(ValidationException exception) {
         return ResponseEntity.badRequest().body(new ErrorResponse(
-                400, "VALIDATION_FAILED", "입력한 정보를 다시 확인해 주세요.", exception.details()));
+                400, "VALIDATION_FAILED", "입력값을 확인해 주세요.", exception.details()));
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestParameterException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class})
     ResponseEntity<ErrorResponse> malformedRequest() {
-        return error(400, "VALIDATION_FAILED", "요청 본문과 필수 입력값의 형식을 확인해 주세요.");
+        return error(400, "VALIDATION_FAILED", "요청 형식을 확인해 주세요.");
     }
 
     @ExceptionHandler(ProfileException.class)
@@ -30,10 +33,22 @@ public final class GlobalExceptionHandler {
         return switch (exception.reason()) {
             case PROFILE_NOT_FOUND -> error(404, exception.reason().name(), "프로필을 찾을 수 없습니다.");
             case NICKNAME_ALREADY_EXISTS -> error(409, exception.reason().name(),
-                    "이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.");
+                    "이미 사용 중인 닉네임입니다.");
             case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 한 개 이상 입력해 주세요.");
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
-                    "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+                    "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+        };
+    }
+
+    @ExceptionHandler(FollowException.class)
+    ResponseEntity<ErrorResponse> follow(FollowException exception) {
+        return switch (exception.reason()) {
+            case SELF_FOLLOW -> error(400, exception.reason().name(), "자기 자신은 팔로우할 수 없습니다.");
+            case MEMBER_NOT_FOUND -> error(404, exception.reason().name(), "회원 프로필을 찾을 수 없습니다.");
+            case INVALID_PAGE_SIZE -> error(400, exception.reason().name(), "limit은 1~100으로 입력해 주세요.");
+            case INVALID_CURSOR -> error(400, exception.reason().name(), "페이지 정보가 올바르지 않습니다. 목록을 다시 조회해 주세요.");
+            case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
+                    "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         };
     }
 
@@ -45,7 +60,7 @@ public final class GlobalExceptionHandler {
                             response.getStatusCode().value(), "HTTP_ERROR", "요청을 처리할 수 없습니다.", null));
         }
         LOGGER.error("Unexpected request failure ({})", exception.getClass().getSimpleName());
-        return error(500, "INTERNAL_SERVER_ERROR", "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+        return error(500, "INTERNAL_SERVER_ERROR", "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
     }
 
     private static ResponseEntity<ErrorResponse> error(

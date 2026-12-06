@@ -2,6 +2,7 @@ package com.kjh.member.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.kjh.member.follow.adapter.out.mongo.MongoFollowAdapter;
 import com.kjh.member.profile.adapter.out.mongo.MongoProfileAdapter;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -44,6 +45,9 @@ class SwaggerDiscoveryIntegrationTest {
     @MockitoBean
     private MongoProfileAdapter profiles;
 
+    @MockitoBean
+    private MongoFollowAdapter follows;
+
     @Value("${local.server.port}")
     private int port;
 
@@ -84,6 +88,67 @@ class SwaggerDiscoveryIntegrationTest {
                 .isMissingNode()).isFalse();
         assertThat(document.at("/components/schemas/ErrorResponse").isMissingNode()).isFalse();
         assertThat(document.at("/components/schemas/FieldError").isMissingNode()).isFalse();
+    }
+
+    @Test
+    void documentsFollowMethodsIdentityAndEmptySuccessResponses() throws Exception {
+        JsonNode document = JSON.readTree(get("/api/docs").body());
+        JsonNode path = document.at("/paths/~1api~1members~1me~1following~1{accountId}");
+        assertThat(path.path("put").isMissingNode()).isTrue();
+        for (String method : new String[] {"post", "delete"}) {
+            JsonNode operation = path.path(method);
+            assertThat(operation.path("security").get(0).path("internalToken").isArray()).isTrue();
+            assertThat(operation.path("parameters").size()).isEqualTo(1);
+            JsonNode target = operation.path("parameters").get(0);
+            assertThat(target.path("name").asString()).isEqualTo("accountId");
+            assertThat(target.path("in").asString()).isEqualTo("path");
+            assertThat(target.path("required").asBoolean()).isTrue();
+            assertThat(target.at("/schema/format").asString()).isEqualTo("uuid");
+            assertThat(operation.path("requestBody").isMissingNode()).isTrue();
+            assertThat(operation.at("/responses/204").isMissingNode()).isFalse();
+            assertThat(operation.at("/responses/204/content").isMissingNode()).isTrue();
+            for (String status : new String[] {"400", "401", "403", "503"}) {
+                assertThat(operation.path("responses").has(status)).isTrue();
+            }
+        }
+        assertThat(path.at("/post/responses/404/$ref").asString()).endsWith("/MemberNotFound");
+        assertThat(path.at("/delete/responses/404").isMissingNode()).isTrue();
+        assertThat(document.at("/components/responses/MemberNotFound/content/application~1json"
+                + "/examples/response/value/errorCode").asString()).isEqualTo("MEMBER_NOT_FOUND");
+    }
+
+    @Test
+    void documentsAuthenticatedReadRoutesPaginationAndMemberFields() throws Exception {
+        JsonNode document = JSON.readTree(get("/api/docs").body());
+        for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
+            JsonNode operation = document.at("/paths/~1api~1members~1{accountId}~1" + suffix + "/get");
+            assertThat(operation.at("/security/0/internalToken").isArray()).isTrue();
+            assertThat(operation.at("/responses/200").isMissingNode()).isFalse();
+            for (String status : new String[] {"400", "401", "403", "404", "503"}) {
+                assertThat(operation.path("responses").has(status)).isTrue();
+            }
+            if (!suffix.equals("follow-counts")) {
+                assertThat(operation.path("parameters").size()).isEqualTo(3);
+                JsonNode limit = null;
+                for (JsonNode parameter : operation.path("parameters")) {
+                    if (parameter.path("name").asString().equals("limit")) {
+                        limit = parameter.path("schema");
+                    }
+                }
+                assertThat(limit).isNotNull();
+                assertThat(limit.path("minimum").asInt()).isEqualTo(1);
+                assertThat(limit.path("maximum").asInt()).isEqualTo(100);
+                assertThat(limit.path("default").asInt()).isEqualTo(20);
+                assertThat(operation.at("/responses/200/content/application~1json/schema/$ref").asString())
+                        .endsWith("/FollowPageResult");
+            }
+        }
+        assertThat(document.at("/components/schemas/FollowPageResponse/required").toString())
+                .contains("items", "nextCursor");
+        JsonNode item = document.at("/components/schemas/FollowPageResponse/properties/items/items/$ref");
+        String schema = item.asString().substring("#/components/schemas/".length());
+        assertThat(document.at("/components/schemas/" + schema + "/properties").propertyNames())
+                .containsExactlyInAnyOrder("accountId", "createdAt", "nickname", "profileImageUrl");
     }
 
     @Test

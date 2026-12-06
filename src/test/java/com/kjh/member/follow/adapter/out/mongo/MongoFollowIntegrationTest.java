@@ -1,0 +1,367 @@
+package com.kjh.member.follow.adapter.out.mongo;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
+import com.kjh.member.follow.adapter.in.web.FollowController;
+import com.kjh.member.follow.adapter.in.web.FollowReadController;
+import com.kjh.member.follow.application.domain.model.Follow;
+import com.kjh.member.follow.application.domain.model.FollowDirection;
+import com.kjh.member.follow.application.domain.model.FollowException;
+import com.kjh.member.follow.application.domain.service.FollowService;
+import com.kjh.member.follow.application.domain.service.ReadFollowService;
+import com.kjh.member.profile.adapter.out.mongo.MongoProfileAdapter;
+import com.kjh.member.profile.application.domain.model.Nickname;
+import com.kjh.member.security.InternalTokenFilter;
+import com.kjh.member.security.InternalTokenVerifier;
+import com.mongodb.ExplainVerbosity;
+import com.mongodb.MongoWriteException;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.HashSet;
+import java.util.Base64;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.bson.Document;
+import org.bson.types.ObjectId;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
+
+@EnabledIfEnvironmentVariable(named = "MEMBER_MONGO_TEST_URI", matches = ".+")
+class MongoFollowIntegrationTest {
+
+    private static final String SECRET = "member-test-secret-for-hmac-32-bytes";
+    private static MongoClient client;
+    private static MongoTemplate mongo;
+    private static MongoFollowAdapter adapter;
+    private static MongoProfileAdapter profiles;
+    private MockMvc mvc;
+
+    @BeforeAll
+    static void connect() {
+        client = MongoClients.create(System.getenv("MEMBER_MONGO_TEST_URI"));
+        // Only this disposable database is created and removed by the tests.
+        mongo = new MongoTemplate(client, "member_it_" + UUID.randomUUID().toString().replace("-", ""));
+        adapter = new MongoFollowAdapter(mongo);
+        adapter.afterPropertiesSet();
+        profiles = new MongoProfileAdapter(mongo);
+        profiles.afterPropertiesSet();
+    }
+
+    @AfterAll
+    static void disconnect() {
+        if (mongo != null) {
+            mongo.getDb().drop();
+        }
+        if (client != null) {
+            client.close();
+        }
+    }
+
+    @BeforeEach
+    void clearRelationships() {
+        mongo.getCollection("follows").deleteMany(new Document());
+        mongo.getCollection("profiles").deleteMany(new Document());
+        mvc = MockMvcBuilders.standaloneSetup(new FollowController(new FollowService(adapter, profiles)),
+                        new FollowReadController(new ReadFollowService(adapter, profiles)))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
+                .build();
+    }
+
+    @Test
+    void storesOnlyRelationshipFieldsAndPreservesCreationTimeOnRetry() {
+        Follow follow = relationship();
+        assertTrue(adapter.createIfAbsent(follow));
+        assertFalse(adapter.createIfAbsent(new Follow(follow.followerId(), follow.followingId(),
+                follow.createdAt().plusSeconds(60))));
+        Document stored = mongo.getCollection("follows").find().first();
+        assertNotNull(stored);
+        assertEquals(4, stored.size());
+        assertNotNull(stored.getObjectId("_id"));
+        assertEquals(follow.followerId().toString(), stored.getString("followerId"));
+        assertEquals(follow.followingId().toString(), stored.getString("followingId"));
+        assertEquals(Date.from(follow.createdAt()), stored.getDate("createdAt"));
+    }
+
+    @Test
+    void uniqueIndexRejectsDuplicatePairsEvenOutsideAdapter() {
+        Follow follow = relationship();
+        adapter.createIfAbsent(follow);
+        Document duplicate = new Document("followerId", follow.followerId().toString())
+                .append("followingId", follow.followingId().toString())
+                .append("createdAt", Date.from(follow.createdAt()));
+        var exception = assertThrows(MongoWriteException.class,
+                () -> mongo.getCollection("follows").insertOne(duplicate));
+        assertEquals(11000, exception.getError().getCode());
+        assertEquals(1, mongo.getCollection("follows").countDocuments());
+    }
+
+    @Test
+    void deletesOnlyRequestedDirectionAndAllowsRefollowWithNewTime() {
+        Follow follow = relationship();
+        Follow reverse = new Follow(follow.followingId(), follow.followerId(), follow.createdAt());
+        Follow other = new Follow(follow.followerId(), UUID.randomUUID(), follow.createdAt());
+        adapter.createIfAbsent(follow);
+        adapter.createIfAbsent(reverse);
+        adapter.createIfAbsent(other);
+        assertTrue(adapter.delete(follow.followerId(), follow.followingId()));
+        assertFalse(adapter.delete(follow.followerId(), follow.followingId()));
+        assertEquals(2, mongo.getCollection("follows").countDocuments());
+        assertFalse(adapter.createIfAbsent(reverse));
+        assertFalse(adapter.createIfAbsent(other));
+        Follow refollow = new Follow(follow.followerId(), follow.followingId(), follow.createdAt().plusSeconds(60));
+        assertTrue(adapter.createIfAbsent(refollow));
+        Document stored = mongo.getCollection("follows")
+                .find(new Document("followerId", follow.followerId().toString())
+                        .append("followingId", follow.followingId().toString())).first();
+        assertNotNull(stored);
+        assertEquals(Date.from(refollow.createdAt()), stored.getDate("createdAt"));
+    }
+
+    @Test
+    void concurrentFollowCreatesExactlyOneRelationship() throws Exception {
+        Follow follow = relationship();
+        var executor = Executors.newFixedThreadPool(8);
+        var ready = new CountDownLatch(8);
+        var start = new CountDownLatch(1);
+        try {
+            List<java.util.concurrent.Future<Boolean>> results = new ArrayList<>();
+            Callable<Boolean> request = () -> {
+                ready.countDown();
+                if (!start.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Concurrent requests did not start");
+                }
+                return adapter.createIfAbsent(follow);
+            };
+            for (int i = 0; i < 8; i++) {
+                results.add(executor.submit(request));
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            int created = 0;
+            for (var result : results) {
+                if (result.get(10, TimeUnit.SECONDS)) {
+                    created++;
+                }
+            }
+            assertEquals(1, created);
+            assertEquals(1, mongo.getCollection("follows").countDocuments());
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void httpRetriesPreserveRelationshipAndUnfollowPreservesOtherMembers() throws Exception {
+        Follow follow = relationship();
+        profiles.createIfAbsent(follow.followerId(), new Nickname("First"));
+        profiles.createIfAbsent(follow.followingId(), new Nickname("Second"));
+        var profileSnapshot = mongo.getCollection("profiles").find().into(new ArrayList<>());
+        String path = "/api/members/me/following/" + follow.followingId();
+        String token = token(follow.followerId(), SECRET, "member-service", Instant.now().plusSeconds(60));
+        mvc.perform(post(path).servletPath(path).header("X-Internal-Token", token))
+                .andExpect(status().isNoContent());
+        Document original = mongo.getCollection("follows").find().first();
+        mvc.perform(post(path).servletPath(path).header("X-Internal-Token", token))
+                .andExpect(status().isNoContent());
+        assertEquals(List.of(original), mongo.getCollection("follows").find().into(new ArrayList<>()));
+        Follow reverse = new Follow(follow.followingId(), follow.followerId(), follow.createdAt());
+        Follow other = new Follow(UUID.randomUUID(), follow.followingId(), follow.createdAt());
+        adapter.createIfAbsent(reverse);
+        adapter.createIfAbsent(other);
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(delete(path).servletPath(path).header("X-Internal-Token", token)
+                            .header("X-Account-Id", other.followerId()))
+                    .andExpect(status().isNoContent());
+        }
+        assertEquals(2, mongo.getCollection("follows").countDocuments());
+        assertFalse(adapter.createIfAbsent(reverse));
+        assertFalse(adapter.createIfAbsent(other));
+        assertEquals(profileSnapshot, mongo.getCollection("profiles").find().into(new ArrayList<>()));
+    }
+
+    @Test
+    void rejectedHttpRequestsPreserveRelationshipsAndProfiles() throws Exception {
+        Follow follow = relationship();
+        profiles.createIfAbsent(follow.followerId(), new Nickname("First"));
+        profiles.createIfAbsent(follow.followingId(), new Nickname("Second"));
+        adapter.createIfAbsent(follow);
+        var relationshipSnapshot = mongo.getCollection("follows").find().into(new ArrayList<>());
+        var profileSnapshot = mongo.getCollection("profiles").find().into(new ArrayList<>());
+        String path = "/api/members/me/following/" + follow.followingId();
+        Instant expiry = Instant.now().plusSeconds(60);
+        for (String invalid : new String[] {
+                token(follow.followerId(), "wrong-test-secret-for-hmac-32-bytes", "member-service", expiry),
+                token(follow.followerId(), SECRET, "board-service", expiry),
+                token(follow.followerId(), SECRET, "member-service", Instant.now().minusSeconds(60))}) {
+            for (var request : new MockHttpServletRequestBuilder[] {post(path), delete(path)}) {
+                mvc.perform(request.servletPath(path).header("X-Internal-Token", invalid))
+                        .andExpect(status().isUnauthorized());
+            }
+        }
+        for (var request : new MockHttpServletRequestBuilder[] {post(path), delete(path)}) {
+            mvc.perform(request.servletPath(path).header("X-Account-Id", follow.followerId()))
+                    .andExpect(status().isUnauthorized());
+        }
+        String valid = token(follow.followerId(), SECRET, "member-service", expiry);
+        String self = "/api/members/me/following/" + follow.followerId();
+        mvc.perform(post(self).servletPath(self).header("X-Internal-Token", valid))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("SELF_FOLLOW"));
+        String missing = "/api/members/me/following/" + UUID.randomUUID();
+        mvc.perform(post(missing).servletPath(missing).header("X-Internal-Token", valid))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
+        mvc.perform(post(path).servletPath(path).header("X-Internal-Token",
+                        token(UUID.randomUUID(), SECRET, "member-service", expiry)))
+                .andExpect(status().isNotFound());
+        assertEquals(relationshipSnapshot, mongo.getCollection("follows").find().into(new ArrayList<>()));
+        assertEquals(profileSnapshot, mongo.getCollection("profiles").find().into(new ArrayList<>()));
+    }
+
+    @Test
+    void bothListDirectionsUseOrderedIndexesWithoutCollectionScanOrInMemorySort() {
+        UUID memberId = UUID.randomUUID();
+        List<Document> documents = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            Date createdAt = Date.from(Instant.parse("2026-12-07T00:00:00Z").plusSeconds(i));
+            documents.add(new Document("followerId", memberId.toString())
+                    .append("followingId", UUID.randomUUID().toString()).append("createdAt", createdAt));
+            documents.add(new Document("followerId", UUID.randomUUID().toString())
+                    .append("followingId", memberId.toString()).append("createdAt", createdAt));
+        }
+        mongo.getCollection("follows").insertMany(documents);
+        for (String field : new String[] {"followerId", "followingId"}) {
+            Document explanation = mongo.getCollection("follows").find(new Document(field, memberId.toString()))
+                    .sort(new Document("createdAt", -1).append("_id", -1)).limit(3)
+                    .explain(ExplainVerbosity.EXECUTION_STATS);
+            String plan = explanation.get("queryPlanner", Document.class).get("winningPlan", Document.class).toJson();
+            assertTrue(plan.contains(field.equals("followerId")
+                    ? "ix_follow_following_page" : "ix_follow_followers_page"), plan);
+            assertFalse(plan.contains("\"stage\": \"COLLSCAN\""), plan);
+            assertFalse(plan.contains("\"stage\": \"SORT\""), plan);
+            Document statistics = explanation.get("executionStats", Document.class);
+            assertEquals(3, statistics.getInteger("nReturned"));
+            assertEquals(3, statistics.getInteger("totalDocsExamined"));
+        }
+    }
+
+    @Test
+    void paginatesBothDirectionsWithoutDuplicatesOrGapsAtEqualTimestamps() {
+        UUID owner = UUID.randomUUID();
+        for (FollowDirection direction : FollowDirection.values()) {
+            List<UUID> expected = new ArrayList<>();
+            for (int i = 1; i <= 7; i++) {
+                UUID peer = UUID.randomUUID();
+                expected.add(0, peer);
+                mongo.getCollection("follows").insertOne(new Document("_id", new ObjectId(String.format("%024x",
+                                direction == FollowDirection.FOLLOWERS ? i : i + 10)))
+                        .append("followerId", (direction == FollowDirection.FOLLOWERS ? peer : owner).toString())
+                        .append("followingId", (direction == FollowDirection.FOLLOWERS ? owner : peer).toString())
+                        .append("createdAt", Date.from(Instant.EPOCH.plusSeconds(i / 3))));
+            }
+            List<UUID> actual = new ArrayList<>();
+            String cursor = null;
+            int pages = 0;
+            do {
+                var page = adapter.find(owner, direction, 2, cursor);
+                assertTrue(page.relationships().size() <= 2);
+                for (Follow follow : page.relationships()) {
+                    actual.add(direction == FollowDirection.FOLLOWERS ? follow.followerId() : follow.followingId());
+                }
+                cursor = page.nextCursor();
+                assertTrue(++pages <= 4, "Pagination must terminate");
+            } while (cursor != null);
+            assertEquals(expected, actual);
+            assertEquals(7, new HashSet<>(actual).size());
+            assertEquals(7, adapter.count(owner, direction));
+            assertEquals(4, pages);
+            assertEquals(7, adapter.find(owner, direction, 100, null).relationships().size());
+            assertEquals(null, adapter.find(owner, direction, 7, null).nextCursor());
+        }
+        assertTrue(adapter.find(UUID.randomUUID(), FollowDirection.FOLLOWERS, 20, null).relationships().isEmpty());
+    }
+
+    @Test
+    void rejectsMalformedCursorInsteadOfReadingFirstPage() {
+        for (String cursor : new String[] {"", "%invalid", "x".repeat(129),
+                Base64.getUrlEncoder().encodeToString(
+                        "invalid:000000000000000000000001".getBytes(StandardCharsets.US_ASCII)),
+                Base64.getUrlEncoder().encodeToString("0:bad-id".getBytes(StandardCharsets.US_ASCII))}) {
+            var exception = assertThrows(FollowException.class,
+                    () -> adapter.find(UUID.randomUUID(), FollowDirection.FOLLOWERS, 20, cursor));
+            assertEquals(FollowException.Reason.INVALID_CURSOR, exception.reason());
+        }
+    }
+
+    @Test
+    void httpReadsAnotherMembersListsWithProfilesCountsAndValidatedPagination() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID peer = UUID.randomUUID();
+        profiles.createIfAbsent(owner, new Nickname("Owner"));
+        profiles.createIfAbsent(peer, new Nickname("Peer"));
+        mongo.getCollection("profiles").updateOne(new Document("_id", peer.toString()),
+                new Document("$set", new Document("profileImageUrl", "https://example.com/peer.png")));
+        adapter.createIfAbsent(new Follow(owner, peer, Instant.EPOCH));
+        adapter.createIfAbsent(new Follow(peer, owner, Instant.EPOCH));
+        String prefix = "/api/members/" + owner;
+        String valid = token(UUID.randomUUID(), SECRET, "member-service", Instant.now().plusSeconds(60));
+        for (String suffix : new String[] {"/followers", "/following"}) {
+            String path = prefix + suffix;
+            mvc.perform(get(path).servletPath(path).header("X-Internal-Token", valid))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data.items[0].accountId").value(peer.toString()))
+                    .andExpect(jsonPath("$.data.items[0].nickname").value("Peer"))
+                    .andExpect(jsonPath("$.data.items[0].profileImageUrl").value("https://example.com/peer.png"))
+                    .andExpect(jsonPath("$.data.items[0].createdAt").value("1970-01-01T00:00:00Z"))
+                    .andExpect(jsonPath("$.data.nextCursor").isEmpty());
+            mvc.perform(get(path).servletPath(path).header("X-Internal-Token", valid).param("limit", "0"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("INVALID_PAGE_SIZE"));
+            mvc.perform(get(path).servletPath(path).header("X-Internal-Token", valid).param("cursor", "bad"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("INVALID_CURSOR"));
+        }
+        String counts = prefix + "/follow-counts";
+        mvc.perform(get(counts).servletPath(counts).header("X-Internal-Token", valid))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.followersCount").value(1))
+                .andExpect(jsonPath("$.data.followingCount").value(1));
+        assertEquals(2, mongo.getCollection("follows").countDocuments());
+        assertEquals(2, mongo.getCollection("profiles").countDocuments());
+    }
+
+    private static String token(UUID subject, String secret, String audience, Instant expiry) {
+        return Jwts.builder().issuer("gateway").audience().add(audience).and().subject(subject.toString())
+                .expiration(Date.from(expiry))
+                .signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+
+    private static Follow relationship() {
+        return new Follow(UUID.randomUUID(), UUID.randomUUID(), Instant.parse("2026-12-07T00:00:00Z"));
+    }
+}

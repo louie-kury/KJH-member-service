@@ -9,7 +9,7 @@ public record Nickname(String value) {
 
     public Nickname {
         if (value == null || !FORMAT.matcher(value).matches()) {
-            throw new IllegalArgumentException("닉네임은 완성된 한글, 영문, 숫자 2~10자로 입력해 주세요.");
+            throw new IllegalArgumentException("닉네임은 한글·영문·숫자 2~10자로 입력해 주세요.");
         }
     }
 

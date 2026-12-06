@@ -64,6 +64,34 @@ com.kjh.member
 - 도메인은 JDK와 기술 독립적인 도메인 타입을 사용한다. JJWT 의존성은 `security`에 두고, 프로필 애플리케이션과 도메인에는 인증된 계정 UUID만 전달한다. HTTP와 MongoDB의 구체 타입은 해당 어댑터에서 처리한다.
 - 실제 책임이 생길 때 포트와 어댑터를 추가한다.
 
+## 팔로우 저장·도메인 (#7)
+
+`com.kjh.member.follow`도 입력 포트, 도메인 서비스·모델, 출력 포트, MongoDB 어댑터로 나눈다.
+`FollowService`는 기존 `ProfileStorePort`로 요청자와 대상 프로필의 존재를 확인하고,
+`FollowStorePort`로 관계를 생성·삭제한다. 자기 자신 팔로우는 저장 전에 거부한다.
+팔로우·언팔로우 재요청은 성공으로 처리하며 반환값은 실제 관계 변경 여부를 나타낸다.
+언팔로우는 프로필 존재 검사 없이 지정한 방향의 관계만 삭제한다.
+
+`follows` 컬렉션은 MongoDB가 생성하는 `_id`와 `followerId`, `followingId`, `createdAt`을 저장한다.
+UUID는 표준 문자열로, 생성 시각은 `Instant`에 대응하는 BSON Date로 저장한다.
+`(followerId, followingId)` 유니크 인덱스와 두 필드의 동등 조건 upsert로 중복·동시 생성을 방지한다.
+생성 시각은 `$setOnInsert`로 최초 생성 때만 기록하며, 재요청은 기존 시각을 보존한다.
+해제 후 다시 팔로우하면 새 생성 시각을 기록한다. 인덱스 생성 실패는 앱 시작을 실패시킨다.
+
+`FollowController`는 내부 JWT에서 제공된 요청자 UUID와 경로의 대상 UUID를 `ManageFollowUseCase`에 전달한다.
+인증 필터는 사용자 토큰의 팔로우 `POST`·언팔로우 `DELETE`만 추가로 허용하고, 서비스 토큰은 거부한다.
+최초 요청과 재요청은 모두 본문 없이 `204`를 반환한다. 오류 계약은 [API 계약](api.md#팔로우언팔로우-7)을 따른다.
+`FollowReadController`는 로그인한 사용자의 본인·다른 회원 목록과 수 조회를 `ReadFollowUseCase`에 전달한다.
+`ReadFollowService`는 조회 대상 프로필을 확인하고 관계 한 페이지를 읽은 뒤 상대 프로필을 한 번에 조회한다.
+목록은 상대 UUID·관계 생성 시각·닉네임·이미지 URL을 반환한다. 상대 프로필이 없으면 관계를 보존하고 표시 필드만 null로 둔다.
+
+팔로잉 인덱스는 `(followerId ASC, createdAt DESC, _id DESC)`,
+팔로워 인덱스는 `(followingId ASC, createdAt DESC, _id DESC)`다. 유니크 관계 인덱스도 유지한다.
+목록은 `limit + 1`건만 읽어 다음 페이지를 판정한다. 다음 커서는 마지막 반환 관계의 시각과 ID를 담으며,
+그보다 오래된 시각 또는 같은 시각의 작은 ID만 조회한다. 프로필 일괄 조회는 기존 `_id` 인덱스를 사용한다.
+수 조회는 방향별 인덱스의 선두 필드로 집계한다. 페이지·프로필·두 수를 하나의 DB 스냅샷으로 묶지는 않는다.
+차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다.
+
 ## 보안 경계
 
 - `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
