@@ -50,7 +50,8 @@ final class ProfileWebMapper {
             throw new ValidationException("statusMessage", "상태 메시지는 100자 이내로 입력해 주세요.");
         }
         if (body.get("profileImageUrl") != null) {
-            throw new ValidationException("profileImageUrl", "현재 프로필 이미지는 null로 초기화할 수 있습니다.");
+            throw new ValidationException("profileImageUrl",
+                    "프로필 이미지는 null로만 초기화할 수 있습니다. 이미지 URL 설정은 지원하지 않습니다.");
         }
         return new ProfileChanges(nickname, body.containsKey("statusMessage"), (String) message,
                 body.containsKey("profileImageUrl"));
@@ -59,7 +60,7 @@ final class ProfileWebMapper {
     private static void allowOnly(Map<String, Object> body, Set<String> allowed) {
         for (String field : body.keySet()) {
             if (!allowed.contains(field)) {
-                throw new ValidationException(field, "지원하지 않는 항목입니다.");
+                throw new ValidationException(field, "지원하지 않는 항목입니다. 요청에서 이 항목을 제외해 주세요.");
             }
         }
     }

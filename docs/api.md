@@ -1,7 +1,8 @@
 # Member API 계약
 
 이슈 #3의 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
-모든 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
+아래 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
+인증 없이 조회하는 OpenAPI·Swagger 문서와 접속 방법은 [README](../README.md#내-pc-swagger)를 참고한다.
 요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
 
 ## API
@@ -10,7 +11,7 @@
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
 | `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
-| `PUT /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
+| `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
 
 성공 응답은 Auth와 같은 `code`, `data` 형식을 사용한다. 프로필의 nullable 필드도 응답에 포함한다.
@@ -99,16 +100,21 @@ Auth와 같은 `code`, `errorCode`, `message` 형식을 사용하며 필드 검�
 }
 ```
 
-| 상태 | 오류 코드 | 조건 |
+| 상태 | 오류 코드 | 조건·안내 |
 | --- | --- | --- |
-| `400` | `VALIDATION_FAILED` | 잘못된 JSON·필드·UUID, 필수 쿼리 누락 |
-| `400` | `EMPTY_PATCH` | 수정할 필드 없음 |
-| `401` | `UNAUTHORIZED` | 토큰 누락·중복·서명·발급자·대상·만료·주체 오류 |
-| `403` | `FORBIDDEN` | 유효한 토큰의 호출 신원·권한 불충족 |
-| `404` | `PROFILE_NOT_FOUND` | 본인 프로필 부재 |
-| `409` | `NICKNAME_ALREADY_EXISTS` | 닉네임 중복 |
-| `503` | `SERVICE_UNAVAILABLE` | MongoDB 처리 불가 |
-| `500` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 서버 오류 |
+| `400` | `VALIDATION_FAILED` | 잘못된 JSON·필수 입력 누락은 요청 본문·입력 형식 확인을 안내한다. 필드·UUID 검증 실패는 `details`에 수정할 필드와 이유를 제공한다. |
+| `400` | `EMPTY_PATCH` | 수정할 항목을 한 개 이상 입력해 주세요. |
+| `401` | `UNAUTHORIZED` | 요청 인증 정보가 없거나 유효하지 않습니다. 인증 정보를 확인한 뒤 다시 요청해 주세요. |
+| `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. |
+| `404` | `PROFILE_NOT_FOUND` | 프로필을 찾을 수 없습니다. |
+| `409` | `NICKNAME_ALREADY_EXISTS` | 이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요. |
+| `503` | `SERVICE_UNAVAILABLE` | 일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요. |
+| `500` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 서버 오류이며 잠시 후 재시도를 안내한다. |
+
+401은 토큰 누락·중복·서명·발급자·대상·만료·주체 오류를 같은 안내로 반환한다.
+Member의 내부 인증 오류만으로 사용자 로그인 만료라고 단정하지 않으며, 상세 검증 원인이나 키를 노출하지 않는다.
+이미지 URL 문자열을 설정하면 `details`에서 null 초기화만 가능하고 URL 설정은 지원하지 않음을 안내한다.
+Swagger의 공통 오류 예시는 실제 응답의 상태·오류 코드·메시지와 일치시킨다.
 
 지원하지 않는 미디어 타입 등 그 밖의 HTTP 오류는 원래 상태와 `HTTP_ERROR`를 반환한다.
 

@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
@@ -202,7 +202,7 @@ class MongoProfileIntegrationTest {
                 .andExpect(status().isBadRequest());
         assertEquals(new Profile(id, "Hello", null, null), adapter.find(id).orElseThrow());
         String internal = "/api/internal/profiles/" + UUID.randomUUID();
-        mvc.perform(put(internal).servletPath(internal)
+        mvc.perform(post(internal).servletPath(internal)
                         .header("X-Internal-Token", token("auth-service", "member-service", SECRET, null))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Other\"}"))
                 .andExpect(status().isForbidden());

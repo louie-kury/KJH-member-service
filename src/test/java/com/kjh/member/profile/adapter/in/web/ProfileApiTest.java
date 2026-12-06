@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -95,6 +96,22 @@ class ProfileApiTest {
     }
 
     @Test
+    void explainsUnsupportedImageUpdatesAndEmptyPatchesWithoutChangingData() throws Exception {
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profileImageUrl\":\"https://example.com/image.png\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.details[0].field").value("profileImageUrl"))
+                .andExpect(jsonPath("$.details[0].message").value(
+                        "프로필 이미지는 null로만 초기화할 수 있습니다. 이미지 URL 설정은 지원하지 않습니다."));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("EMPTY_PATCH"))
+                .andExpect(jsonPath("$.message").value("수정할 항목을 한 개 이상 입력해 주세요."));
+        verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
     void acceptsOneHundredUnicodeCodePointsAndEmptyStatus() throws Exception {
         when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", "", null));
         for (String message : new String[] {"", "😀".repeat(100)}) {
@@ -108,12 +125,15 @@ class ProfileApiTest {
     void createsProfileAndReturnsNoContentForRetry() throws Exception {
         String path = "/api/internal/profiles/" + accountId;
         when(profiles.create(accountId, new Nickname("Hello"))).thenReturn(true, false);
-        mvc.perform(service(put(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.data.accountId").value(accountId.toString()));
-        mvc.perform(service(put(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
+        mvc.perform(service(put(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -133,9 +153,9 @@ class ProfileApiTest {
         mvc.perform(get(ME).servletPath(ME).header("X-Internal-Token", "bad"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
         String path = "/api/internal/profiles/" + accountId;
-        mvc.perform(user(put(path), path).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+        mvc.perform(user(post(path), path).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(service(put(path), path, "").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(service(post(path), path, "").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isForbidden());
         mvc.perform(service(get(ME), ME, "profiles:create")).andExpect(status().isForbidden());
@@ -146,10 +166,10 @@ class ProfileApiTest {
     void matrixParametersCannotBypassInternalApiAuthentication() throws Exception {
         for (String path : new String[] {"/api;v=1/internal/profiles/" + accountId,
                 "/api/internal;v=1/profiles/" + accountId}) {
-            mvc.perform(put(path).servletPath(path).contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(post(path).servletPath(path).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"nickname\":\"Hello\"}"))
                     .andExpect(status().isUnauthorized());
-            mvc.perform(user(put(path), path).contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(user(post(path), path).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"nickname\":\"Hello\"}"))
                     .andExpect(status().isForbidden());
         }
