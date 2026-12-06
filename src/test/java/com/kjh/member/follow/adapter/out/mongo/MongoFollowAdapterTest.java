@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.kjh.member.follow.application.domain.model.Follow;
 import com.kjh.member.follow.application.domain.model.FollowException;
+import com.kjh.member.follow.application.domain.model.FollowDirection;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -41,5 +42,20 @@ class MongoFollowAdapterTest {
                 () -> adapter.delete(UUID.randomUUID(), UUID.randomUUID()));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
         assertSame(failure, exception.getCause());
+    }
+
+    @Test
+    void reportsReadAndCountFailuresInsteadOfReturningEmptyResults() {
+        var failure = new DataAccessResourceFailureException("test database unavailable");
+        when(mongo.find(any(Query.class), eq(FollowDocument.class))).thenThrow(failure);
+        when(mongo.count(any(Query.class), eq(FollowDocument.class))).thenThrow(failure);
+        var read = assertThrows(FollowException.class,
+                () -> adapter.find(UUID.randomUUID(), FollowDirection.FOLLOWERS, 20, null));
+        var count = assertThrows(FollowException.class,
+                () -> adapter.count(UUID.randomUUID(), FollowDirection.FOLLOWING));
+        assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, read.reason());
+        assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, count.reason());
+        assertSame(failure, read.getCause());
+        assertSame(failure, count.getCause());
     }
 }

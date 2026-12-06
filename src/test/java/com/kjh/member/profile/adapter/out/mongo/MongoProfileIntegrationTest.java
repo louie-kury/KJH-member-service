@@ -80,6 +80,18 @@ class MongoProfileIntegrationTest {
     }
 
     @Test
+    void batchLookupReturnsOnlyRequestedExistingProfilesAndAcceptsEmptyInput() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        adapter.createIfAbsent(first, new Nickname("Hello"));
+        adapter.createIfAbsent(second, new Nickname("Other"));
+        var result = adapter.findAll(List.of(second, UUID.randomUUID(), first));
+        assertEquals(java.util.Set.of(new Profile(first, "Hello", null, null),
+                new Profile(second, "Other", null, null)), new java.util.HashSet<>(result));
+        assertTrue(adapter.findAll(List.of()).isEmpty());
+    }
+
+    @Test
     void preservesExistingProfileOnRetryWithAnotherOrConflictingNickname() {
         UUID id = UUID.randomUUID();
         assertTrue(adapter.createIfAbsent(id, new Nickname("Hello")));

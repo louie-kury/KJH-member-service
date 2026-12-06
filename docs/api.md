@@ -1,6 +1,6 @@
 # Member API 계약
 
-이슈 #3의 프로필과 #7의 팔로우 변경 API 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
+이슈 #3의 프로필과 #7의 팔로우 API 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
 아래 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
 인증 없이 조회하는 OpenAPI·Swagger 문서와 접속 방법은 [README](../README.md#내-pc-swagger)를 참고한다.
 프로필 API의 요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
@@ -14,6 +14,9 @@
 | `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
 | `POST /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `204`, 본문 없음 |
 | `DELETE /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `204`, 본문 없음 |
+| `GET /api/members/{accountId}/followers` | 로그인 사용자 | `200`, 팔로워 목록·다음 커서 |
+| `GET /api/members/{accountId}/following` | 로그인 사용자 | `200`, 팔로잉 목록·다음 커서 |
+| `GET /api/members/{accountId}/follow-counts` | 로그인 사용자 | `200`, 팔로워·팔로잉 수 |
 | `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
 
@@ -89,7 +92,47 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 | 저장소 실패 | `503 SERVICE_UNAVAILABLE` |
 
 성공 응답은 JSON을 포함하지 않는다. 오류는 기존 `code`, `errorCode`, `message`, 선택적 `details` 형식을 따른다.
-차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다. 목록·수 조회는 후속 단계다.
+차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다.
+
+## 팔로워·팔로잉 조회 (#7)
+
+로그인한 사용자는 본인과 다른 회원의 목록·수를 조회할 수 있다. 경로의 `accountId`는 표준 UUID이며,
+존재하지 않는 조회 대상 프로필은 `404 MEMBER_NOT_FOUND`다. 사용자·서비스 토큰 접근 구분은 변경 API와 같다.
+
+목록은 `limit`과 `cursor` 쿼리를 받는다. `limit`은 기본 20, 최소 1, 최대 100이다.
+`cursor`는 첫 요청에서 생략하고 다음 요청에서 직전 응답의 `nextCursor`를 그대로 전달한다.
+관계 생성 시각과 내부 관계 ID의 내림차순으로 정렬한다. 생성 시각이 같아도 순서는 유일하다.
+변경이 없는 데이터에서는 페이지 간 중복·누락이 없으며, `skip`을 사용하지 않는다.
+
+```json
+{
+  "code": 200,
+  "data": {
+    "items": [
+      {
+        "accountId": "550e8400-e29b-41d4-a716-446655440000",
+        "createdAt": "2026-12-07T00:00:00Z",
+        "nickname": "초코보호자",
+        "profileImageUrl": null
+      }
+    ],
+    "nextCursor": null
+  }
+}
+```
+
+`accountId`와 프로필 정보는 관계의 상대 회원 정보다. `createdAt`은 팔로워·팔로잉 양쪽 모두 해당 관계의 생성 시각이다.
+프로필은 한 페이지 단위로 일괄 조회하며 관계의 정렬 순서를 유지한다. 이미지가 없으면 `null`이다.
+저장된 관계의 상대 프로필이 없더라도 관계를 삭제·제외하지 않으며 닉네임·이미지를 `null`로 반환한다.
+탈퇴 관계 정리 정책을 새로 도입하지 않는다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다.
+
+- 허용 범위 밖 `limit`은 `400 INVALID_PAGE_SIZE`다. 숫자로 해석할 수 없는 값은 `400 VALIDATION_FAILED`다.
+- 빈 값·잘못된 형식·128자를 초과한 `cursor`는 `400 INVALID_CURSOR`다. 커서는 내부 표현이므로 직접 생성하지 않는다.
+- 커서는 같은 회원·같은 방향의 다음 페이지 요청에 사용한다. `limit`은 다음 요청에서 변경할 수 있다.
+- 페이지 사이에 관계가 추가·삭제될 수 있다. 전체 페이지가 같은 시점의 스냅샷임을 보장하지 않는다.
+
+수 조회 응답은 `{"code":200,"data":{"followersCount":2,"followingCount":3}}`이다.
+별도 카운터 없이 관계를 각각 집계하며 두 수는 0 이상인 정수다. 동시 쓰기 중에는 두 집계의 기준 시점이 다를 수 있다.
 
 ## 내부 JWT
 
@@ -103,7 +146,7 @@ JJWT의 HMAC 키 길이에 따른 서명 알고리즘 선택과 호환되도록 
 | `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 |
 | 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 |
 | `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 |
-| 접근 | `GET`, `PATCH /api/members/me`와 `POST`, `DELETE /api/members/me/following/{accountId}` | `profiles:create`는 생성, `nicknames:read`는 중복 조회 |
+| 접근 | `GET`, `PATCH /api/members/me`, 팔로우 `POST`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회 |
 
 Gateway는 Auth 전용 서비스 자격을 검증한 뒤 서비스 토큰을 발급해야 한다.
 서비스 토큰의 `sub`는 수정 대상 계정이 아니며, 생성할 UUID는 URL 경로에서 받는다.

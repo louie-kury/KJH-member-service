@@ -3,7 +3,7 @@ package com.kjh.member.follow.application.domain.model;
 public final class FollowException extends RuntimeException {
 
     public enum Reason {
-        SELF_FOLLOW, MEMBER_NOT_FOUND, SERVICE_UNAVAILABLE
+        SELF_FOLLOW, MEMBER_NOT_FOUND, INVALID_PAGE_SIZE, INVALID_CURSOR, SERVICE_UNAVAILABLE
     }
 
     private final Reason reason;

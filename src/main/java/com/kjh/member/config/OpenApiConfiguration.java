@@ -39,7 +39,11 @@ public class OpenApiConfiguration {
                 .addExamples("emptyPatch", new Example().value(new ErrorResponse(
                         400, "EMPTY_PATCH", "수정할 항목을 한 개 이상 입력해 주세요.", null)))
                 .addExamples("selfFollow", new Example().value(new ErrorResponse(
-                        400, "SELF_FOLLOW", "자기 자신은 팔로우할 수 없습니다.", null)));
+                        400, "SELF_FOLLOW", "자기 자신은 팔로우할 수 없습니다.", null)))
+                .addExamples("invalidPageSize", new Example().value(new ErrorResponse(
+                        400, "INVALID_PAGE_SIZE", "조회 개수는 1개 이상 100개 이하로 입력해 주세요.", null)))
+                .addExamples("invalidCursor", new Example().value(new ErrorResponse(
+                        400, "INVALID_CURSOR", "올바른 페이지 커서를 입력해 주세요.", null)));
         components.addResponses("BadRequest", badRequest)
                 .addResponses("Unauthorized", error("내부 토큰 누락·중복 또는 검증 실패입니다. "
                                 + "만료·서명·발급자·대상 등 세부 실패 원인은 응답에 노출하지 않습니다.",
@@ -48,7 +52,7 @@ public class OpenApiConfiguration {
                         403, "FORBIDDEN", "이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요."))
                 .addResponses("NotFound", error("인증된 계정에 등록된 프로필이 없습니다. 프로필을 자동 생성하지 않습니다.",
                         404, "PROFILE_NOT_FOUND", "프로필을 찾을 수 없습니다."))
-                .addResponses("MemberNotFound", error("요청자 또는 팔로우 대상의 프로필이 없습니다.",
+                .addResponses("MemberNotFound", error("요청자 또는 조회·팔로우 대상의 프로필이 없습니다.",
                         404, "MEMBER_NOT_FOUND", "요청자 또는 대상 회원의 프로필을 찾을 수 없습니다."))
                 .addResponses("Conflict", error("다른 회원이 이미 사용 중인 닉네임입니다. 영문 대소문자를 구분하지 않습니다.",
                         409, "NICKNAME_ALREADY_EXISTS", "이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요."))

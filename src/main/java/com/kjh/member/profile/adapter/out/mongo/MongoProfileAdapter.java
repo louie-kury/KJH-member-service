@@ -5,6 +5,8 @@ import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.InitializingBean;
@@ -58,6 +60,20 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         try {
             return Optional.ofNullable(mongo.findById(accountId.toString(), ProfileDocument.class))
                     .map(ProfileDocument::toProfile);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public List<Profile> findAll(Collection<UUID> accountIds) {
+        if (accountIds.isEmpty()) {
+            return List.of();
+        }
+        try {
+            var ids = accountIds.stream().map(UUID::toString).toList();
+            return mongo.find(Query.query(Criteria.where("_id").in(ids)), ProfileDocument.class)
+                    .stream().map(ProfileDocument::toProfile).toList();
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }

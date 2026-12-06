@@ -62,6 +62,10 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
     private static boolean authorized(HttpServletRequest request, InternalIdentity identity) {
         String path = request.getServletPath();
         if (!identity.isService()) {
+            if ("GET".equals(request.getMethod())
+                    && path.matches("/api/members/[^/;]+/(followers|following|follow-counts)")) {
+                return true;
+            }
             if (path.matches("/api/members/me/following/[^/;]+")) {
                 return "POST".equals(request.getMethod()) || "DELETE".equals(request.getMethod());
             }

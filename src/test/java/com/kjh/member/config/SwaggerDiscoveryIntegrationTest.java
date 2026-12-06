@@ -118,6 +118,40 @@ class SwaggerDiscoveryIntegrationTest {
     }
 
     @Test
+    void documentsAuthenticatedReadRoutesPaginationAndMemberFields() throws Exception {
+        JsonNode document = JSON.readTree(get("/api/docs").body());
+        for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
+            JsonNode operation = document.at("/paths/~1api~1members~1{accountId}~1" + suffix + "/get");
+            assertThat(operation.at("/security/0/internalToken").isArray()).isTrue();
+            assertThat(operation.at("/responses/200").isMissingNode()).isFalse();
+            for (String status : new String[] {"400", "401", "403", "404", "503"}) {
+                assertThat(operation.path("responses").has(status)).isTrue();
+            }
+            if (!suffix.equals("follow-counts")) {
+                assertThat(operation.path("parameters").size()).isEqualTo(3);
+                JsonNode limit = null;
+                for (JsonNode parameter : operation.path("parameters")) {
+                    if (parameter.path("name").asString().equals("limit")) {
+                        limit = parameter.path("schema");
+                    }
+                }
+                assertThat(limit).isNotNull();
+                assertThat(limit.path("minimum").asInt()).isEqualTo(1);
+                assertThat(limit.path("maximum").asInt()).isEqualTo(100);
+                assertThat(limit.path("default").asInt()).isEqualTo(20);
+                assertThat(operation.at("/responses/200/content/application~1json/schema/$ref").asString())
+                        .endsWith("/FollowPageResult");
+            }
+        }
+        assertThat(document.at("/components/schemas/FollowPageResponse/required").toString())
+                .contains("items", "nextCursor");
+        JsonNode item = document.at("/components/schemas/FollowPageResponse/properties/items/items/$ref");
+        String schema = item.asString().substring("#/components/schemas/".length());
+        assertThat(document.at("/components/schemas/" + schema + "/properties").propertyNames())
+                .containsExactlyInAnyOrder("accountId", "createdAt", "nickname", "profileImageUrl");
+    }
+
+    @Test
     void servesSwaggerConfigurationAndUiAssetsWithoutAnInternalToken() throws Exception {
         var config = get("/api/docs/swagger-config");
         assertThat(config.statusCode()).isEqualTo(200);
