@@ -32,7 +32,7 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         // MVC ignores matrix parameters when matching routes; they must not bypass authentication.
         String path = request.getServletPath().replaceAll(";[^/]*", "");
-        return !path.startsWith("/api/");
+        return !path.startsWith("/api/") || path.equals("/api/docs") || path.equals("/api/docs/swagger-config");
     }
 
     @Override
@@ -46,11 +46,11 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
             }
             identity = verifier.verify(tokens.get(0));
         } catch (JwtException | IllegalArgumentException exception) {
-            reject(response, 401, "UNAUTHORIZED", "인증이 필요합니다.");
+            reject(response, 401, "UNAUTHORIZED", "요청 인증 정보가 없거나 유효하지 않습니다. 인증 정보를 확인한 뒤 다시 요청해 주세요.");
             return;
         }
         if (!authorized(request, identity)) {
-            reject(response, 403, "FORBIDDEN", "이 요청을 수행할 권한이 없습니다.");
+            reject(response, 403, "FORBIDDEN", "이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요.");
             return;
         }
         if (!identity.isService()) {
@@ -65,7 +65,7 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
             return path.equals("/api/members/me")
                     && ("GET".equals(request.getMethod()) || "PATCH".equals(request.getMethod()));
         }
-        if ("PUT".equals(request.getMethod()) && path.matches("/api/internal/profiles/[^/]+")) {
+        if ("POST".equals(request.getMethod()) && path.matches("/api/internal/profiles/[^/]+")) {
             return identity.scopes().contains("profiles:create");
         }
         return "GET".equals(request.getMethod()) && path.equals("/api/internal/nicknames/availability")

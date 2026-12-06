@@ -22,7 +22,7 @@ public final class GlobalExceptionHandler {
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestParameterException.class})
     ResponseEntity<ErrorResponse> malformedRequest() {
-        return error(400, "VALIDATION_FAILED", "요청 형식을 확인해 주세요.");
+        return error(400, "VALIDATION_FAILED", "요청 본문과 필수 입력값의 형식을 확인해 주세요.");
     }
 
     @ExceptionHandler(ProfileException.class)
@@ -31,7 +31,7 @@ public final class GlobalExceptionHandler {
             case PROFILE_NOT_FOUND -> error(404, exception.reason().name(), "프로필을 찾을 수 없습니다.");
             case NICKNAME_ALREADY_EXISTS -> error(409, exception.reason().name(),
                     "이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.");
-            case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 입력해 주세요.");
+            case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 한 개 이상 입력해 주세요.");
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
                     "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         };

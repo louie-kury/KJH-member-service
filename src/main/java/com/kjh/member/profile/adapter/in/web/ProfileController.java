@@ -1,23 +1,33 @@
 package com.kjh.member.profile.adapter.in.web;
 
 import com.kjh.member.common.adapter.in.web.SuccessResponse;
+import com.kjh.member.profile.adapter.in.web.docs.CreateProfileDocumentation;
+import com.kjh.member.profile.adapter.in.web.docs.GetProfileDocumentation;
+import com.kjh.member.profile.adapter.in.web.docs.NicknameAvailabilityDocumentation;
+import com.kjh.member.profile.adapter.in.web.docs.PatchProfileDocumentation;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
 import com.kjh.member.security.InternalTokenFilter;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Tag(
+        name = "회원 프로필",
+        description = "본인 프로필 관리와 Auth 서비스 전용 프로필 API입니다."
+)
 public final class ProfileController {
 
     private final ManageProfileUseCase profiles;
@@ -29,19 +39,23 @@ public final class ProfileController {
     }
 
     @GetMapping("/api/members/me")
-    public SuccessResponse get(@RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId) {
+    @GetProfileDocumentation
+    public SuccessResponse get(
+            @Parameter(hidden = true) @RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId) {
         return new SuccessResponse(200, ProfileResponse.from(profiles.get(accountId)));
     }
 
     @PatchMapping("/api/members/me")
+    @PatchProfileDocumentation
     public SuccessResponse patch(
-            @RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId,
+            @Parameter(hidden = true) @RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId,
             @RequestBody Map<String, Object> body) {
         return new SuccessResponse(200,
                 ProfileResponse.from(profiles.update(accountId, ProfileWebMapper.changes(body))));
     }
 
-    @PutMapping("/api/internal/profiles/{accountId}")
+    @PostMapping("/api/internal/profiles/{accountId}")
+    @CreateProfileDocumentation
     public ResponseEntity<SuccessResponse> create(
             @PathVariable String accountId, @RequestBody Map<String, Object> body) {
         UUID uuid = ProfileWebMapper.accountId(accountId);
@@ -54,6 +68,7 @@ public final class ProfileController {
     }
 
     @GetMapping("/api/internal/nicknames/availability")
+    @NicknameAvailabilityDocumentation
     public SuccessResponse nicknameAvailability(@RequestParam String nickname) {
         return new SuccessResponse(200,
                 Map.of("available", nicknames.isAvailable(ProfileWebMapper.nickname(nickname))));

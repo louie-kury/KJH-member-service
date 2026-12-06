@@ -14,7 +14,9 @@ export JAVA_HOME='C:/Program Files/Java/jdk-17'
 ./gradlew.bat build
 ```
 
-기본 실행은 JWT 검증과 웹 API 테스트를 수행한다. 실제 MongoDB 통합 테스트는 환경 변수가 없으면 건너뛴다.
+기본 실행은 JWT 검증, 웹 API, 실제 HTTP Swagger 조회와 Eureka Client 등록 테스트를 수행한다.
+Swagger·등록 테스트는 모의 저장소와 로컬 HTTP Eureka 수신기를 사용하며 실제 Eureka 서버나 Gateway를 검증하지 않는다.
+실제 MongoDB 통합 테스트는 환경 변수가 없으면 건너뛴다.
 MongoDB를 포함한 검증은 다음과 같이 실행한다.
 
 ```bash
@@ -38,6 +40,12 @@ MEMBER_MONGO_TEST_URI='mongodb://127.0.0.1:27018/?serverSelectionTimeoutMS=3000'
 - MongoDB 통합 테스트는 생성 재시도, 대소문자 중복, 원자적 PATCH, 동시 생성·수정을 확인한다.
 - 테스트 토큰은 실행 중 생성하며 실제 토큰과 공유 시크릿을 결과에 기록하지 않는다.
 - MockMvc 검증과 실제 HTTP·Auth·Gateway 연동 검증을 구분한다.
+- OpenAPI의 요청·응답 스키마, Swagger UI·설정·정적 리소스, 문서 유사 경로의 인증 차단을 확인한다.
+- Eureka Client가 설정된 서비스 이름·호스트와 실제 HTTP 수신 포트를 등록하는지 확인한다.
+
+실제 연동 환경에서는 Member를 Eureka에 등록한 뒤 Gateway의 `/swagger-services-config` 목록과
+`/member-service/api/docs`의 200 응답, Gateway Swagger의 문서 표시를 확인한다.
+실행 주소·배포 버전·상태 코드와 미실행 범위를 기록하며, 토큰·서버 키는 기록하지 않는다.
 
 Auth #40과 Gateway #25 구현 이후 가입 → 로그인 → Gateway 경유 조회·PATCH → MongoDB 반영을 확인한다.
 토큰 누락·잘못된 서명·잘못된 대상·생성 권한 누락 요청이 거부되고 저장 값이 유지되는지도 확인한다.
