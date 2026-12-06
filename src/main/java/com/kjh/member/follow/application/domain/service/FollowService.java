@@ -1,0 +1,47 @@
+package com.kjh.member.follow.application.domain.service;
+
+import com.kjh.member.follow.application.domain.model.Follow;
+import com.kjh.member.follow.application.domain.model.FollowException;
+import com.kjh.member.follow.application.port.in.ManageFollowUseCase;
+import com.kjh.member.follow.application.port.out.FollowStorePort;
+import com.kjh.member.profile.application.port.out.ProfileStorePort;
+import java.time.Clock;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+@Service
+public final class FollowService implements ManageFollowUseCase {
+
+    private final FollowStorePort follows;
+    private final ProfileStorePort profiles;
+    private final Clock clock;
+
+    @Autowired
+    public FollowService(FollowStorePort follows, ProfileStorePort profiles) {
+        this(follows, profiles, Clock.systemUTC());
+    }
+
+    FollowService(FollowStorePort follows, ProfileStorePort profiles, Clock clock) {
+        this.follows = follows;
+        this.profiles = profiles;
+        this.clock = clock;
+    }
+
+    @Override
+    public boolean follow(UUID followerId, UUID followingId) {
+        Follow follow = new Follow(followerId, followingId, clock.instant());
+        if (profiles.find(followerId).isEmpty() || profiles.find(followingId).isEmpty()) {
+            throw new FollowException(FollowException.Reason.MEMBER_NOT_FOUND);
+        }
+        return follows.createIfAbsent(follow);
+    }
+
+    @Override
+    public boolean unfollow(UUID followerId, UUID followingId) {
+        Objects.requireNonNull(followerId, "followerId");
+        Objects.requireNonNull(followingId, "followingId");
+        return follows.delete(followerId, followingId);
+    }
+}

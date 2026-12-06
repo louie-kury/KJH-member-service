@@ -1,0 +1,110 @@
+package com.kjh.member.follow.application.domain.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.kjh.member.follow.application.domain.model.Follow;
+import com.kjh.member.follow.application.domain.model.FollowException;
+import com.kjh.member.follow.application.port.out.FollowStorePort;
+import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.port.out.ProfileStorePort;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class FollowServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-07T00:00:00Z");
+    private final FollowStorePort follows = mock(FollowStorePort.class);
+    private final ProfileStorePort profiles = mock(ProfileStorePort.class);
+    private final FollowService service = new FollowService(follows, profiles, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final UUID followerId = UUID.randomUUID();
+    private final UUID followingId = UUID.randomUUID();
+
+    @Test
+    void followsExistingMembersWithAccountUuidsAndUtcCreationTime() {
+        existingProfiles();
+        Follow follow = new Follow(followerId, followingId, NOW);
+        when(follows.createIfAbsent(follow)).thenReturn(true);
+        assertTrue(service.follow(followerId, followingId));
+        verify(follows).createIfAbsent(follow);
+    }
+
+    @Test
+    void repeatedFollowSucceedsWithoutCreatingAnotherRelationship() {
+        existingProfiles();
+        when(follows.createIfAbsent(new Follow(followerId, followingId, NOW))).thenReturn(true, false);
+        assertTrue(service.follow(followerId, followingId));
+        assertFalse(service.follow(followerId, followingId));
+    }
+
+    @Test
+    void rejectsSelfFollowBeforeAccessingStorage() {
+        var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followerId));
+        assertEquals(FollowException.Reason.SELF_FOLLOW, exception.reason());
+        verifyNoInteractions(profiles, follows);
+    }
+
+    @Test
+    void rejectsMissingFollowerWithoutChangingRelationships() {
+        when(profiles.find(followerId)).thenReturn(Optional.empty());
+        var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
+        assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, exception.reason());
+        verify(profiles, never()).find(followingId);
+        verifyNoInteractions(follows);
+    }
+
+    @Test
+    void rejectsMissingFollowingMemberWithoutChangingRelationships() {
+        when(profiles.find(followerId)).thenReturn(Optional.of(profile(followerId)));
+        when(profiles.find(followingId)).thenReturn(Optional.empty());
+        var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
+        assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, exception.reason());
+        verifyNoInteractions(follows);
+    }
+
+    @Test
+    void unfollowAndRetryDoNotRequireProfilesOrModifyOtherRelationships() {
+        when(follows.delete(followerId, followingId)).thenReturn(true, false);
+        assertTrue(service.unfollow(followerId, followingId));
+        assertFalse(service.unfollow(followerId, followingId));
+        verifyNoInteractions(profiles);
+    }
+
+    @Test
+    void rejectsMissingIdentifiersBeforeStorageAccess() {
+        assertThrows(NullPointerException.class, () -> service.follow(null, followingId));
+        assertThrows(NullPointerException.class, () -> service.follow(followerId, null));
+        assertThrows(NullPointerException.class, () -> service.unfollow(null, followingId));
+        assertThrows(NullPointerException.class, () -> service.unfollow(followerId, null));
+        verifyNoInteractions(profiles, follows);
+    }
+
+    @Test
+    void propagatesStorageFailure() {
+        existingProfiles();
+        var failure = new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
+        when(follows.createIfAbsent(new Follow(followerId, followingId, NOW))).thenThrow(failure);
+        assertSame(failure, assertThrows(FollowException.class, () -> service.follow(followerId, followingId)));
+    }
+
+    private void existingProfiles() {
+        when(profiles.find(followerId)).thenReturn(Optional.of(profile(followerId)));
+        when(profiles.find(followingId)).thenReturn(Optional.of(profile(followingId)));
+    }
+
+    private static Profile profile(UUID accountId) {
+        return new Profile(accountId, "Member", null, null);
+    }
+}
