@@ -2,8 +2,13 @@ services:
   member-service:
     image: ${DEPLOY_IMAGE:?Set DEPLOY_IMAGE}
     container_name: member-service
-    env_file:
-      - ${RUNTIME_ENV_FILE:?Set RUNTIME_ENV_FILE}
+    environment:
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:?}"
+      MEMBER_MONGODB_URI: "${MEMBER_MONGODB_URI:-mongodb://host.docker.internal:27018/member_service}"
+      EUREKA_SERVER_URL: "${EUREKA_SERVER_URL:-http://eureka:8761/eureka/}"
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "${EUREKA_INSTANCE_PREFER_IP_ADDRESS:-false}"
+      EUREKA_INSTANCE_HOSTNAME: "${EUREKA_INSTANCE_HOSTNAME:-member-service}"
+      MEMBER_INTERNAL_TOKEN_SECRET: "${MEMBER_INTERNAL_TOKEN_SECRET:?}"
     networks: [app]
 networks:
   app:
