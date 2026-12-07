@@ -5,12 +5,11 @@ jobs:
   logs:
     runs-on: [self-hosted, Windows]
     steps:
-      - name: 알림 정리 인덱스 추가
+      - name: 남은 서비스 로그
         shell: powershell
         run: |
-          @'
-          ALTER TABLE notification ADD INDEX idx_notification_retention (read_at, id);
-          INSERT IGNORE INTO notification_event_receipt (recipient_uuid, event_id)
-          SELECT recipient_uuid, event_id FROM notification;
-          '@ | docker exec -i mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" svc_notification'
-          Write-Output "schema updated"
+          foreach ($name in @("member-service","moderation-service")) {
+            Write-Output "===== $name ====="
+            docker ps -a --filter "name=$name" --format "{{.Names}} {{.Status}}"
+            docker logs --tail 25 $name
+          }
