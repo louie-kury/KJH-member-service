@@ -5,11 +5,7 @@ jobs:
   logs:
     runs-on: [self-hosted, Windows]
     steps:
-      - name: 남은 서비스 로그
+      - name: 회원 오류 한 줄
         shell: powershell
         run: |
-          foreach ($name in @("member-service","moderation-service")) {
-            Write-Output "===== $name ====="
-            docker ps -a --filter "name=$name" --format "{{.Names}} {{.Status}}"
-            docker logs --tail 25 $name
-          }
+          docker logs --tail 200 member-service | Select-String -Pattern "Application run failed|MongoCommand|not authorized|IndexOptions|duplicate|Exception:" | Select-Object -Last 20
