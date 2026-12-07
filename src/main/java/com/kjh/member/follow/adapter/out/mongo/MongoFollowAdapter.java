@@ -1,5 +1,6 @@
 package com.kjh.member.follow.adapter.out.mongo;
 
+import com.kjh.member.common.MongoIndexStartup;
 import com.kjh.member.follow.application.domain.model.Follow;
 import com.kjh.member.follow.application.domain.model.FollowDirection;
 import com.kjh.member.follow.application.domain.model.FollowException;
@@ -32,15 +33,15 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        mongo.indexOps(FollowDocument.class).createIndex(new Index()
+        MongoIndexStartup.ensure("uk_follow_pair", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
                 .on("followerId", Sort.Direction.ASC).on("followingId", Sort.Direction.ASC)
-                .unique().named("uk_follow_pair"));
-        mongo.indexOps(FollowDocument.class).createIndex(new Index()
+                .unique().named("uk_follow_pair")));
+        MongoIndexStartup.ensure("ix_follow_following_page", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
                 .on("followerId", Sort.Direction.ASC).on("createdAt", Sort.Direction.DESC)
-                .on("_id", Sort.Direction.DESC).named("ix_follow_following_page"));
-        mongo.indexOps(FollowDocument.class).createIndex(new Index()
+                .on("_id", Sort.Direction.DESC).named("ix_follow_following_page")));
+        MongoIndexStartup.ensure("ix_follow_followers_page", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
                 .on("followingId", Sort.Direction.ASC).on("createdAt", Sort.Direction.DESC)
-                .on("_id", Sort.Direction.DESC).named("ix_follow_followers_page"));
+                .on("_id", Sort.Direction.DESC).named("ix_follow_followers_page")));
     }
 
     @Override

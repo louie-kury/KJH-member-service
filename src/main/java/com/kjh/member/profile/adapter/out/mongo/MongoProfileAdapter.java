@@ -1,5 +1,6 @@
 package com.kjh.member.profile.adapter.out.mongo;
 
+import com.kjh.member.common.MongoIndexStartup;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
@@ -32,8 +33,8 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        mongo.indexOps(ProfileDocument.class).createIndex(
-                new Index().on("nicknameKey", Sort.Direction.ASC).unique().named("uk_profile_nickname"));
+        MongoIndexStartup.ensure("uk_profile_nickname", () -> mongo.indexOps(ProfileDocument.class).createIndex(
+                new Index().on("nicknameKey", Sort.Direction.ASC).unique().named("uk_profile_nickname")));
     }
 
     @Override
