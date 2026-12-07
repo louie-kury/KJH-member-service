@@ -5,7 +5,17 @@ jobs:
   logs:
     runs-on: [self-hosted, Windows]
     steps:
-      - name: 알림 스키마 확인
+      - name: 알림 스키마와 회원 로그
         shell: powershell
         run: |
-          docker exec mysql sh -c "mysql -uroot -p\"`$MYSQL_ROOT_PASSWORD\" -N -e \"SELECT table_name, index_name, non_unique, GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics WHERE table_schema='svc_notification' AND table_name IN ('notification','notification_event_receipt') GROUP BY table_name, index_name, non_unique\""
+          Write-Output "===== member ====="
+          docker ps -a --filter "name=member-service" --format "{{.Names}} {{.Status}}"
+          docker logs --tail 30 member-service
+          Write-Output "===== notification schema ====="
+          @'
+          SELECT table_name, index_name, non_unique, GROUP_CONCAT(column_name ORDER BY seq_in_index)
+          FROM information_schema.statistics
+          WHERE table_schema = 'svc_notification'
+            AND table_name IN ('notification', 'notification_event_receipt')
+          GROUP BY table_name, index_name, non_unique;
+          '@ | docker exec -i mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N'
