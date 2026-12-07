@@ -72,7 +72,8 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
             return path.equals("/api/members/me")
                     && ("GET".equals(request.getMethod()) || "PATCH".equals(request.getMethod()));
         }
-        if ("POST".equals(request.getMethod()) && path.matches("/api/internal/profiles/[^/]+")) {
+        if (path.matches("/api/internal/profiles/[^/]+")
+                && ("POST".equals(request.getMethod()) || "GET".equals(request.getMethod()))) {
             return identity.scopes().contains("profiles:create");
         }
         return "GET".equals(request.getMethod()) && path.equals("/api/internal/nicknames/availability")
