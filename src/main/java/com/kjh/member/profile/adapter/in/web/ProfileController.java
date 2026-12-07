@@ -67,6 +67,12 @@ public final class ProfileController {
                 new ProfileResponse(uuid, nickname.value(), null, null)));
     }
 
+    @GetMapping("/api/internal/profiles/{accountId}")
+    public ResponseEntity<Void> exists(@PathVariable String accountId) {
+        profiles.get(ProfileWebMapper.accountId(accountId));
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/api/internal/nicknames/availability")
     @NicknameAvailabilityDocumentation
     public SuccessResponse nicknameAvailability(@RequestParam String nickname) {

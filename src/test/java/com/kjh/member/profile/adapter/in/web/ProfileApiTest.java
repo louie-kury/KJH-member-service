@@ -137,6 +137,16 @@ class ProfileApiTest {
     }
 
     @Test
+    void reportsProfileDataWithoutReturningIt() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        when(profiles.get(accountId)).thenReturn(new Profile(accountId, "Hello", null, null));
+        mvc.perform(service(get(path), path, "profiles:create"))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        when(profiles.get(accountId)).thenThrow(new ProfileException(ProfileException.Reason.PROFILE_NOT_FOUND));
+        mvc.perform(service(get(path), path, "profiles:create")).andExpect(status().isNotFound());
+    }
+
+    @Test
     void serviceCanCheckAvailabilityWithReadPermissionOnly() throws Exception {
         String path = "/api/internal/nicknames/availability";
         when(nicknames.isAvailable(new Nickname("Hello"))).thenReturn(false);
