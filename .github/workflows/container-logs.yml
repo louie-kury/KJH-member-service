@@ -1,0 +1,15 @@
+name: 컨테이너 로그
+on:
+  workflow_dispatch:
+jobs:
+  logs:
+    runs-on: [self-hosted, Windows]
+    steps:
+      - name: 상태와 최근 로그
+        shell: powershell
+        run: |
+          docker ps -a --format "{{.Names}} {{.Status}}"
+          foreach ($name in @("member-service","notification-service","moderation-service")) {
+            Write-Output "===== $name ====="
+            docker logs --tail 80 $name
+          }
