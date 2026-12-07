@@ -5,17 +5,12 @@ jobs:
   logs:
     runs-on: [self-hosted, Windows]
     steps:
-      - name: 알림 스키마와 회원 로그
+      - name: 알림 정리 인덱스 추가
         shell: powershell
         run: |
-          Write-Output "===== member ====="
-          docker ps -a --filter "name=member-service" --format "{{.Names}} {{.Status}}"
-          docker logs --tail 30 member-service
-          Write-Output "===== notification schema ====="
           @'
-          SELECT table_name, index_name, non_unique, GROUP_CONCAT(column_name ORDER BY seq_in_index)
-          FROM information_schema.statistics
-          WHERE table_schema = 'svc_notification'
-            AND table_name IN ('notification', 'notification_event_receipt')
-          GROUP BY table_name, index_name, non_unique;
-          '@ | docker exec -i mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N'
+          ALTER TABLE notification ADD INDEX idx_notification_retention (read_at, id);
+          INSERT IGNORE INTO notification_event_receipt (recipient_uuid, event_id)
+          SELECT recipient_uuid, event_id FROM notification;
+          '@ | docker exec -i mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" svc_notification'
+          Write-Output "schema updated"
