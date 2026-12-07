@@ -5,11 +5,7 @@ jobs:
   logs:
     runs-on: [self-hosted, Windows]
     steps:
-      - name: 상태와 최근 로그
+      - name: 알림 스키마 확인
         shell: powershell
         run: |
-          docker ps -a --format "{{.Names}} {{.Status}}"
-          foreach ($name in @("member-service","notification-service","moderation-service")) {
-            Write-Output "===== $name ====="
-            docker logs --tail 80 $name
-          }
+          docker exec mysql sh -c "mysql -uroot -p\"`$MYSQL_ROOT_PASSWORD\" -N -e \"SELECT table_name, index_name, non_unique, GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics WHERE table_schema='svc_notification' AND table_name IN ('notification','notification_event_receipt') GROUP BY table_name, index_name, non_unique\""
