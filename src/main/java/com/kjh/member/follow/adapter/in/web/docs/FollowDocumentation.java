@@ -38,7 +38,14 @@ import java.lang.annotation.Target;
         description = "팔로우 완료. 이미 팔로우 중이어도 following은 true입니다.",
         content = @Content(
                 schema = @Schema(implementation = FollowSchemas.FollowResult.class),
-                examples = @ExampleObject(value = "{\"code\":200,\"data\":{\"following\":true}}")
+                examples = @ExampleObject(value = """
+                        {
+                          "code": 200,
+                          "data": {
+                            "following": true
+                          }
+                        }
+                        """)
         )
 )
 @ApiResponse(

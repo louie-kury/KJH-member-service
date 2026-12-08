@@ -38,7 +38,14 @@ import java.lang.annotation.Target;
         description = "팔로우 취소 완료. 이미 취소했어도 following은 false입니다.",
         content = @Content(
                 schema = @Schema(implementation = FollowSchemas.FollowResult.class),
-                examples = @ExampleObject(value = "{\"code\":200,\"data\":{\"following\":false}}")
+                examples = @ExampleObject(value = """
+                        {
+                          "code": 200,
+                          "data": {
+                            "following": false
+                          }
+                        }
+                        """)
         )
 )
 @ApiResponse(
