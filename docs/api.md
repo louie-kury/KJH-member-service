@@ -12,8 +12,8 @@
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
 | `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
-| `POST /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `204`, 본문 없음 |
-| `DELETE /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `204`, 본문 없음 |
+| `POST /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
+| `DELETE /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
 | `GET /api/members/{accountId}/followers` | 로그인 사용자 | `200`, 팔로워 목록·다음 커서 |
 | `GET /api/members/{accountId}/following` | 로그인 사용자 | `200`, 팔로잉 목록·다음 커서 |
 | `GET /api/members/{accountId}/follow-counts` | 로그인 사용자 | `200`, 팔로워·팔로잉 수 |
@@ -73,13 +73,18 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 
 ## 팔로우·언팔로우 (#7)
 
+성공 시 최초·재요청 모두 `200 OK`와 JSON 본문을 반환한다. 팔로우는
+`{"code":200,"data":{"following":true}}`, 언팔로우는
+`{"code":200,"data":{"following":false}}`다. `following`은 이번 요청의 변경 여부가 아니라
+요청 처리 후 대상 회원을 팔로우하는 상태를 나타낸다.
+
 `accountId`는 대상 회원의 Auth 계정 UUID다. 대소문자와 관계없이 하이픈을 포함한 표준 UUID 형식만 허용한다.
 요청자는 검증된 내부 JWT의 `sub`로 결정한다. `X-Account-Id`, 쿼리·본문의 회원 ID는 사용하지 않는다.
 
 - `POST`는 요청자·대상 프로필이 모두 존재할 때 관계를 생성한다. 자기 자신은 팔로우할 수 없다.
-- 이미 팔로우 중이면 기존 관계와 최초 생성 시각을 유지하고 `204`를 반환한다.
+- 이미 팔로우 중이면 기존 관계와 최초 생성 시각을 유지하고 `200`을 반환한다.
 - `DELETE`는 본인이 대상을 팔로우하는 관계만 삭제한다. 반대 방향과 다른 회원의 관계는 유지한다.
-- 이미 해제된 관계도 `204`다. 삭제는 프로필 존재 여부를 검사하지 않는다.
+- 이미 해제된 관계도 `200`이다. 삭제는 프로필 존재 여부를 검사하지 않는다.
 - 해제 후 다시 팔로우하면 새 관계와 생성 시각을 기록한다. 생성 시각은 MongoDB의 밀리초 정밀도다.
 
 | 조건 | 응답 |

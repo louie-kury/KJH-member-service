@@ -189,10 +189,14 @@ class MongoFollowIntegrationTest {
         String path = "/api/members/me/following/" + follow.followingId();
         String token = token(follow.followerId(), SECRET, "member-service", Instant.now().plusSeconds(60));
         mvc.perform(post(path).servletPath(path).header("X-Internal-Token", token))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.following").value(true));
         Document original = mongo.getCollection("follows").find().first();
         mvc.perform(post(path).servletPath(path).header("X-Internal-Token", token))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.following").value(true));
         assertEquals(List.of(original), mongo.getCollection("follows").find().into(new ArrayList<>()));
         Follow reverse = new Follow(follow.followingId(), follow.followerId(), follow.createdAt());
         Follow other = new Follow(UUID.randomUUID(), follow.followingId(), follow.createdAt());
@@ -201,7 +205,9 @@ class MongoFollowIntegrationTest {
         for (int i = 0; i < 2; i++) {
             mvc.perform(delete(path).servletPath(path).header("X-Internal-Token", token)
                             .header("X-Account-Id", other.followerId()))
-                    .andExpect(status().isNoContent());
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data.following").value(false));
         }
         assertEquals(2, mongo.getCollection("follows").countDocuments());
         assertFalse(adapter.createIfAbsent(reverse));

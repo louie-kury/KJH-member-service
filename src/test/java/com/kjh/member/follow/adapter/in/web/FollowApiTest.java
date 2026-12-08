@@ -51,23 +51,27 @@ class FollowApiTest {
     }
 
     @Test
-    void followAndRetryBothReturnNoContent() throws Exception {
+    void followAndRetryBothReturnFollowingState() throws Exception {
         String path = PREFIX + targetId;
         when(follows.follow(accountId, targetId)).thenReturn(true, false);
         for (int i = 0; i < 2; i++) {
-            mvc.perform(user(post(path), path)).andExpect(status().isNoContent())
-                    .andExpect(content().string(""));
+            mvc.perform(user(post(path), path)).andExpect(status().isOk())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data.following").value(true));
         }
         verify(follows, times(2)).follow(accountId, targetId);
     }
 
     @Test
-    void unfollowAndRetryBothReturnNoContent() throws Exception {
+    void unfollowAndRetryBothReturnUnfollowedState() throws Exception {
         String path = PREFIX + targetId;
         when(follows.unfollow(accountId, targetId)).thenReturn(true, false);
         for (int i = 0; i < 2; i++) {
-            mvc.perform(user(delete(path), path)).andExpect(status().isNoContent())
-                    .andExpect(content().string(""));
+            mvc.perform(user(delete(path), path)).andExpect(status().isOk())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.code").value(200))
+                    .andExpect(jsonPath("$.data.following").value(false));
         }
         verify(follows, times(2)).unfollow(accountId, targetId);
     }
@@ -80,7 +84,7 @@ class FollowApiTest {
                             .queryParam("followerId", UUID.randomUUID().toString())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"followerId\":\"" + UUID.randomUUID() + "\"}"))
-                    .andExpect(status().isNoContent());
+                    .andExpect(status().isOk());
         }
         verify(follows).follow(accountId, targetId);
         verify(follows).unfollow(accountId, targetId);
@@ -102,7 +106,7 @@ class FollowApiTest {
     @Test
     void acceptsCanonicalUuidWithUppercaseHexDigits() throws Exception {
         String path = PREFIX + targetId.toString().toUpperCase(java.util.Locale.ROOT);
-        mvc.perform(user(post(path), path)).andExpect(status().isNoContent());
+        mvc.perform(user(post(path), path)).andExpect(status().isOk());
         verify(follows).follow(accountId, targetId);
     }
 
