@@ -91,7 +91,7 @@ class SwaggerDiscoveryIntegrationTest {
     }
 
     @Test
-    void documentsFollowMethodsIdentityAndEmptySuccessResponses() throws Exception {
+    void documentsFollowMethodsIdentityAndSuccessState() throws Exception {
         JsonNode document = JSON.readTree(get("/api/docs").body());
         JsonNode path = document.at("/paths/~1api~1members~1me~1following~1{accountId}");
         assertThat(path.path("put").isMissingNode()).isTrue();
@@ -105,12 +105,22 @@ class SwaggerDiscoveryIntegrationTest {
             assertThat(target.path("required").asBoolean()).isTrue();
             assertThat(target.at("/schema/format").asString()).isEqualTo("uuid");
             assertThat(operation.path("requestBody").isMissingNode()).isTrue();
-            assertThat(operation.at("/responses/204").isMissingNode()).isFalse();
-            assertThat(operation.at("/responses/204/content").isMissingNode()).isTrue();
+            assertThat(operation.at("/responses/204").isMissingNode()).isTrue();
+            JsonNode response = operation.at("/responses/200/content/application~1json");
+            assertThat(response.at("/schema/$ref").asString()).endsWith("/FollowResult");
+            JsonNode example = response.at("/example");
+            assertThat(example.path("code").asInt()).isEqualTo(200);
+            assertThat(example.at("/data/following").isBoolean()).isTrue();
+            assertThat(example.at("/data/following").asBoolean()).isEqualTo(method.equals("post"));
             for (String status : new String[] {"400", "401", "403", "503"}) {
                 assertThat(operation.path("responses").has(status)).isTrue();
             }
         }
+        assertThat(document.at("/components/schemas/FollowResult/properties/data/$ref").asString())
+                .endsWith("/FollowResponse");
+        assertThat(document.at("/components/schemas/FollowResponse/properties/following/type").asString())
+                .isEqualTo("boolean");
+        assertThat(document.at("/components/schemas/FollowResponse/required").toString()).contains("following");
         assertThat(path.at("/post/responses/404/$ref").asString()).endsWith("/MemberNotFound");
         assertThat(path.at("/delete/responses/404").isMissingNode()).isTrue();
         assertThat(document.at("/components/responses/MemberNotFound/content/application~1json"
