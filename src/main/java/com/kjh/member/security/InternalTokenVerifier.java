@@ -30,7 +30,7 @@ public final class InternalTokenVerifier {
     InternalTokenVerifier(String secret, Clock clock) {
         byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
         if (bytes.length < 32) {
-            throw new IllegalStateException("MEMBER_INTERNAL_TOKEN_SECRET은 UTF-8 기준 32바이트 이상이어야 합니다.");
+            throw new IllegalStateException("INTERNAL_JWT_SECRET은 UTF-8 기준 32바이트 이상이어야 합니다.");
         }
         this.clock = clock;
         this.parser = Jwts.parser().verifyWith(Keys.hmacShaKeyFor(bytes))

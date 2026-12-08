@@ -1,6 +1,6 @@
 # member-service 배포 가이드
 
-회원 프로필을 다룹니다. 내부 토큰이 없으면 인증 서비스와 같은 INTERNAL_AUTH_SECRET 을 씁니다.
+회원 프로필을 다룹니다. `INTERNAL_JWT_SECRET`은 같은 환경의 Gateway와 동일한 값으로 설정합니다. UTF-8 기준 32바이트 이상이며 Base64 디코딩 없이 사용합니다. 개발·운영 키는 분리합니다.
 
 공통 절차는 [서비스별 배포 가이드](https://github.com/louie-kury/louie-kury-document/blob/dev/docs/deploy/서비스별-배포-가이드.md)에 있습니다.
 
@@ -28,7 +28,11 @@ docker compose --env-file .env -f deploy/service.yml up
 
 `.env` 는 커밋하지 않습니다. yml 에 `:-기본값` 이 있는 키는 `.env` 와 Actions 변수가 모두 없으면 그 기본값을 씁니다. `:?` 인 키는 값이 없으면 배포가 멈춥니다.
 
-이 서비스의 변수는 `SPRING_PROFILES_ACTIVE` 입니다. 비밀값으로 채우는 이름은 `MEMBER_MONGODB_URI`, `EUREKA_SERVER_URL`, `EUREKA_INSTANCE_PREFER_IP_ADDRESS`, `EUREKA_INSTANCE_HOSTNAME`, `MEMBER_INTERNAL_TOKEN_SECRET`, `INTERNAL_AUTH_SECRET` 입니다. 비어 있어도 되는 값은 없음 입니다.
+`SPRING_PROFILES_ACTIVE`, `EUREKA_SERVER_URL`, `EUREKA_INSTANCE_PREFER_IP_ADDRESS`, `EUREKA_INSTANCE_HOSTNAME`은 Variables로 설정할 수 있습니다. 자격증명이 포함된 주소는 Secret으로 관리합니다. `MEMBER_MONGODB_URI`, `INTERNAL_JWT_SECRET`은 Secrets로 관리합니다. 개발 워크플로는 `secrets.INTERNAL_JWT_SECRET`을 컨테이너에 전달합니다.
+
+운영 워크플로는 새 Secret이 없으면 기존 `vars.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.INTERNAL_AUTH_SECRET` 순서로 선택해 `INTERNAL_JWT_SECRET`으로 전달합니다. 운영 Secret과 배포는 별도로 전환합니다.
+
+변수·Secret 변경 후에는 재배포해야 컨테이너에 반영됩니다. `.env`는 GitHub Actions에 자동 전달되지 않으며 `bootRun`도 자동으로 읽지 않습니다.
 
 배포는 이 저장소의 `deploy/service.yml` 만 사용하고, 네트워크 `louiekury-network` 에 붙습니다. 프로젝트 이름은 `deploy-service` 입니다. 바꾸려면 변수 `COMPOSE_PROJECT_NAME`, `DOCKER_NETWORK` 를 둡니다.
 

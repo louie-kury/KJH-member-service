@@ -23,4 +23,4 @@ eureka:
 
 member:
   security:
-    internal-token-secret: ${MEMBER_INTERNAL_TOKEN_SECRET:}
+    internal-token-secret: ${INTERNAL_JWT_SECRET:}
