@@ -49,6 +49,8 @@ com.kjh.member
             └── out
 ```
 
+`follow`도 같은 구조를 사용한다. `withdrawal`은 `application.domain.service`와 `application.port.in`만 둔다.
+
 | 위치 | 책임 |
 | --- | --- |
 | `profile.adapter.in.web` | 인증 결과에서 받은 계정 UUID와 HTTP 요청에서 변환한 수정 명령을 입력 포트에 전달하고, 결과를 HTTP 응답으로 변환한다. |
@@ -91,14 +93,28 @@ UUID는 표준 문자열로, 생성 시각은 `Instant`에 대응하는 BSON Dat
 목록은 `limit + 1`건만 읽어 다음 페이지를 판정한다. 다음 커서는 마지막 반환 관계의 시각과 ID를 담으며,
 그보다 오래된 시각 또는 같은 시각의 작은 ID만 조회한다. 프로필 일괄 조회는 기존 `_id` 인덱스를 사용한다.
 수 조회는 방향별 인덱스의 선두 필드로 집계한다. 페이지·프로필·두 수를 하나의 DB 스냅샷으로 묶지는 않는다.
-차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다.
+차단·비공개·승인 정책과 피드·알림 연동은 포함하지 않는다.
+
+## 탈퇴 회원 정리 (#27)
+
+`com.kjh.member.withdrawal`은 `WithdrawMemberUseCase`와 `WithdrawalService`만 둔다.
+HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileController`의 `DELETE /api/internal/profiles/{accountId}`에 둔다.
+`WithdrawalService`는 기존 `ProfileStorePort.withdraw`와 `FollowStorePort.deleteAll`을 이 순서로 호출한다.
+
+- 프로필은 삭제하지 않고 `withdrawnAt`을 가진 tombstone으로 남긴다. 닉네임·상태 메시지·이미지 URL은 제거하고,
+  `nicknameKey`를 `withdrawn:{UUID}`로 바꿔 유일 인덱스를 유지한 채 닉네임을 해제한다. 닉네임 형식에는 `:`가 없어 실제 닉네임과 충돌하지 않는다.
+- tombstone 기록은 단일 문서 upsert라 원자적이며 이 시점부터 프로필 조회·목록·수정·팔로우 대상에서 제외된다.
+  프로필이 없던 계정도 tombstone을 남겨 늦게 도착한 초기 프로필 생성을 막는다. `withdrawnAt`은 최초 시각을 유지한다.
+- 관계 정리는 `followerId` 또는 `followingId`가 해당 UUID인 문서를 삭제한다. 두 단계를 하나의 트랜잭션으로 묶지 않고, 두 단계 모두 멱등이므로 부분 실패는 Auth 재시도로 수렴한다.
+- 팔로우 생성이 프로필 확인 후 탈퇴 정리 전에 끝나는 경쟁을 막기 위해 `FollowService`는 저장 후 두 프로필을 다시 확인하고, 탈퇴했으면 방금 만든 관계를 삭제하고 `404`로 응답한다.
+- 재가입 계정은 새 UUID를 사용하므로 tombstone과 정리 대상에 포함되지 않는다.
 
 ## 보안 경계
 
 - `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
 - 수정 대상 계정 UUID는 검증된 JWT의 `sub`에서 가져온다. 클라이언트가 헤더나 요청 본문에 전달한 사용자 ID는 인증 근거로 사용하지 않는다.
 - 내부 JWT 검증에 실패하면 프로필 유스케이스를 실행하지 않는다.
-- 내부 생성·닉네임 조회는 `sub=auth-service`와 각각 `profiles:create`, `nicknames:read` 권한을 검증한다. 서비스 토큰은 본인 API를 호출할 수 없고 사용자 토큰은 내부 API를 호출할 수 없다.
+- 내부 생성·닉네임 조회·탈퇴 정리는 `sub=auth-service`와 각각 `profiles:create`, `nicknames:read`, `profiles:withdraw` 권한을 검증한다. 서비스 토큰은 본인 API를 호출할 수 없고 사용자 토큰은 내부 API를 호출할 수 없다.
 - 서비스 토큰은 `iat`가 필수이며 미래 발급 시각을 거부하고 유효기간을 최대 60초로 제한한다.
 
 ## 계층 간 데이터 변환
