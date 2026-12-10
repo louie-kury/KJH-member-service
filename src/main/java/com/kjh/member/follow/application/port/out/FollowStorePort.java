@@ -17,4 +17,7 @@ public interface FollowStorePort {
     FollowSlice find(UUID accountId, FollowDirection direction, int limit, String cursor);
 
     long count(UUID accountId, FollowDirection direction);
+
+    // Removes every relationship in either direction for the account; idempotent.
+    void deleteAll(UUID accountId);
 }

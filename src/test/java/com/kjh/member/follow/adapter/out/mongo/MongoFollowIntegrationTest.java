@@ -23,6 +23,7 @@ import com.kjh.member.profile.adapter.out.mongo.MongoProfileAdapter;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.security.InternalTokenVerifier;
+import com.kjh.member.withdrawal.application.domain.service.WithdrawalService;
 import com.mongodb.ExplainVerbosity;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
@@ -213,6 +214,53 @@ class MongoFollowIntegrationTest {
         assertFalse(adapter.createIfAbsent(reverse));
         assertFalse(adapter.createIfAbsent(other));
         assertEquals(profileSnapshot, mongo.getCollection("profiles").find().into(new ArrayList<>()));
+    }
+
+    @Test
+    void withdrawalHidesProfileClearsBothDirectionsAndIsSafeToRetry() throws Exception {
+        UUID withdrawn = UUID.randomUUID();
+        UUID friend = UUID.randomUUID();
+        UUID stranger = UUID.randomUUID();
+        profiles.createIfAbsent(withdrawn, new Nickname("Leaving"));
+        profiles.createIfAbsent(friend, new Nickname("Friend"));
+        profiles.createIfAbsent(stranger, new Nickname("Stranger"));
+        Instant now = Instant.now();
+        adapter.createIfAbsent(new Follow(withdrawn, friend, now));
+        adapter.createIfAbsent(new Follow(friend, withdrawn, now));
+        adapter.createIfAbsent(new Follow(friend, stranger, now));
+        var withdrawals = new WithdrawalService(profiles, adapter);
+
+        withdrawals.withdraw(withdrawn);
+        withdrawals.withdraw(withdrawn);
+
+        Document tombstone = mongo.getCollection("profiles").find(new Document("_id", withdrawn.toString())).first();
+        assertNotNull(tombstone);
+        var fields = new HashSet<>(tombstone.keySet());
+        fields.remove("_class");
+        assertEquals(java.util.Set.of("_id", "nicknameKey", "withdrawnAt"), fields);
+        assertTrue(profiles.find(withdrawn).isEmpty());
+        assertTrue(profiles.findAll(List.of(withdrawn, friend)).stream().noneMatch(p -> p.accountId().equals(withdrawn)));
+        assertEquals(1, mongo.getCollection("follows").countDocuments());
+        assertEquals(0, adapter.count(friend, FollowDirection.FOLLOWERS));
+        assertEquals(1, adapter.count(friend, FollowDirection.FOLLOWING));
+        // The nickname is released, but the withdrawn UUID cannot be recreated or followed again.
+        assertTrue(profiles.createIfAbsent(UUID.randomUUID(), new Nickname("Leaving")));
+        assertFalse(profiles.createIfAbsent(withdrawn, new Nickname("Again")));
+        assertTrue(profiles.find(withdrawn).isEmpty());
+        String path = "/api/members/me/following/" + withdrawn;
+        mvc.perform(post(path).servletPath(path)
+                        .header("X-Internal-Token", token(friend, SECRET, "member-service", now.plusSeconds(60))))
+                .andExpect(status().isNotFound());
+        assertEquals(1, mongo.getCollection("follows").countDocuments());
+    }
+
+    @Test
+    void withdrawalWithoutProfileLeavesTombstoneThatBlocksLateCreation() {
+        UUID accountId = UUID.randomUUID();
+        new WithdrawalService(profiles, adapter).withdraw(accountId);
+        assertFalse(profiles.createIfAbsent(accountId, new Nickname("Late")));
+        assertTrue(profiles.find(accountId).isEmpty());
+        assertFalse(profiles.nicknameExists(new Nickname("Late")));
     }
 
     @Test

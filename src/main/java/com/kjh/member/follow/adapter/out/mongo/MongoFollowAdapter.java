@@ -93,6 +93,17 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
         }
     }
 
+    @Override
+    public void deleteAll(UUID accountId) {
+        String id = Objects.requireNonNull(accountId, "accountId").toString();
+        try {
+            mongo.remove(Query.query(new Criteria().orOperator(
+                    Criteria.where("followerId").is(id), Criteria.where("followingId").is(id))), FollowDocument.class);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
     private static String ownerField(FollowDirection direction) {
         return switch (direction) {
             case FOLLOWERS -> "followingId";
