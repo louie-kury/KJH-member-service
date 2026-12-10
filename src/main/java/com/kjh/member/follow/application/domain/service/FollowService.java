@@ -39,8 +39,13 @@ public final class FollowService implements ManageFollowUseCase {
         try {
             // A withdrawal may have cleaned relationships between the check and the insert.
             requireMembers(followerId, followingId);
-        } catch (FollowException exception) {
-            follows.delete(followerId, followingId);
+        } catch (RuntimeException exception) {
+            // Undo the new relationship whenever both members cannot be confirmed, including lookup failures.
+            try {
+                follows.delete(followerId, followingId);
+            } catch (RuntimeException cleanupFailure) {
+                exception.addSuppressed(cleanupFailure);
+            }
             throw exception;
         }
         return true;

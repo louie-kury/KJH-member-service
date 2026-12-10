@@ -15,6 +15,7 @@ import com.kjh.member.follow.application.domain.model.Follow;
 import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
 import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.time.Instant;
@@ -59,6 +60,33 @@ class FollowServiceTest {
         var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
         assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, exception.reason());
         verify(follows).delete(followerId, followingId);
+    }
+
+    @Test
+    void removesNewRelationshipWhenRecheckLookupFails() {
+        ProfileException outage = new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE);
+        when(profiles.find(followerId)).thenReturn(Optional.of(new Profile(followerId, "Follower", null, null)));
+        when(profiles.find(followingId))
+                .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)))
+                .thenThrow(outage);
+        when(follows.createIfAbsent(new Follow(followerId, followingId, NOW))).thenReturn(true);
+        assertSame(outage, assertThrows(ProfileException.class, () -> service.follow(followerId, followingId)));
+        verify(follows).delete(followerId, followingId);
+    }
+
+    @Test
+    void keepsRecheckFailureWhenCleanupAlsoFails() {
+        ProfileException outage = new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE);
+        FollowException cleanupFailure = new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
+        when(profiles.find(followerId)).thenReturn(Optional.of(new Profile(followerId, "Follower", null, null)));
+        when(profiles.find(followingId))
+                .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)))
+                .thenThrow(outage);
+        when(follows.createIfAbsent(new Follow(followerId, followingId, NOW))).thenReturn(true);
+        when(follows.delete(followerId, followingId)).thenThrow(cleanupFailure);
+        var thrown = assertThrows(ProfileException.class, () -> service.follow(followerId, followingId));
+        assertSame(outage, thrown);
+        assertSame(cleanupFailure, thrown.getSuppressed()[0]);
     }
 
     @Test
