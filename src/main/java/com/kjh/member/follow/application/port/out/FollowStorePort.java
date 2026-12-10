@@ -7,8 +7,15 @@ import java.util.UUID;
 
 public interface FollowStorePort {
 
-    // Returns false when the pair already exists, preserving its original creation time.
-    boolean createIfAbsent(Follow follow);
+    // Stores the pair as invisible pending, or refreshes an existing pending one; Mongo TTL removes it unless confirmed.
+    // Returns false when the pair is already confirmed, preserving its original creation time.
+    boolean createPending(Follow follow);
+
+    // Makes the pair visible. Returns false when the pair no longer exists, e.g. a withdrawal removed it.
+    boolean confirm(UUID followerId, UUID followingId);
+
+    // Removes the pair only while it is pending. Confirmed relationships are preserved.
+    void deletePending(UUID followerId, UUID followingId);
 
     // Returns false when the pair is already absent. Other relationships are preserved.
     boolean delete(UUID followerId, UUID followingId);

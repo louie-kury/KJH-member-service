@@ -33,20 +33,24 @@ public final class FollowService implements ManageFollowUseCase {
     public boolean follow(UUID followerId, UUID followingId) {
         Follow follow = new Follow(followerId, followingId, clock.instant());
         requireMembers(followerId, followingId);
-        if (!follows.createIfAbsent(follow)) {
+        if (!follows.createPending(follow)) {
             return false;
         }
         try {
             // A withdrawal may have cleaned relationships between the check and the insert.
             requireMembers(followerId, followingId);
         } catch (RuntimeException exception) {
-            // Undo the new relationship whenever both members cannot be confirmed, including lookup failures.
+            // If this cleanup also fails, the pending pair stays invisible until the TTL index removes it.
             try {
-                follows.delete(followerId, followingId);
+                follows.deletePending(followerId, followingId);
             } catch (RuntimeException cleanupFailure) {
                 exception.addSuppressed(cleanupFailure);
             }
             throw exception;
+        }
+        if (!follows.confirm(followerId, followingId)) {
+            // A withdrawal removed the pair after the recheck; the client retry will observe the missing member.
+            throw new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
         }
         return true;
     }

@@ -29,7 +29,7 @@ class MongoFollowAdapterTest {
         var failure = new DataAccessResourceFailureException("test database unavailable");
         when(mongo.upsert(any(Query.class), any(Update.class), eq(FollowDocument.class))).thenThrow(failure);
         Follow follow = new Follow(UUID.randomUUID(), UUID.randomUUID(), Instant.now());
-        FollowException exception = assertThrows(FollowException.class, () -> adapter.createIfAbsent(follow));
+        FollowException exception = assertThrows(FollowException.class, () -> adapter.createPending(follow));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
         assertSame(failure, exception.getCause());
     }
