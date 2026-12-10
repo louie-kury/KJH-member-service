@@ -153,6 +153,74 @@ Auth는 회원탈퇴를 커밋한 뒤 Gateway를 거쳐 `DELETE /api/internal/pr
 수 조회 응답은 `{"code":200,"data":{"followersCount":2,"followingCount":3}}`이다.
 별도 카운터 없이 관계를 각각 집계하며 두 수는 0 이상인 정수다. 동시 쓰기 중에는 두 집계의 기준 시점이 다를 수 있다.
 
+## Kafka 이벤트 발행 (#29)
+
+Member는 프로필·팔로우 상태가 바뀌면 Kafka 이벤트를 발행한다. 엔벨로프(`eventId`, `eventType`, `aggregateUuid`, `occurredAt`, `payload`),
+토픽 이름, 메시지 키, 전달·호환성 규칙은 [공통 Kafka 이벤트 엔벨로프 ADR](https://github.com/louie-kury/louie-kury-document/blob/dev/docs/adr/2026-12-10-kafka-event-envelope.md)을 따른다.
+이 절은 Member가 정하는 토픽·이벤트 종류·발행 조건·`payload`만 정의한다. 발행 구현은 별도 이슈에서 진행한다.
+
+| 토픽 | `aggregateUuid`(메시지 키) | 이벤트 |
+| --- | --- | --- |
+| `member.profile.v1` | 프로필의 계정 UUID | 프로필 생성·수정, 회원 탈퇴 |
+| `member.follow.v1` | 팔로우하는 회원(`followerUuid`)의 계정 UUID | 팔로우, 언팔로우 |
+
+실제 상태가 바뀐 경우에만 발행한다. 이미 같은 상태라 성공으로 응답한 멱등 요청은 이벤트를 만들지 않는다.
+
+### `member.profile.v1`
+
+| `eventType` | 발행 조건 | `payload` |
+| --- | --- | --- |
+| `member.profile.created` | 초기 프로필을 새로 저장했을 때. 이미 있거나 탈퇴한 UUID라 저장하지 않은 요청은 제외한다. | 프로필 스냅샷 |
+| `member.profile.updated` | 프로필 수정으로 하나 이상의 필드 값이 실제로 바뀌었을 때 | 수정 후 프로필 스냅샷 |
+| `member.profile.withdrawn` | 탈퇴 정리로 활성 프로필 또는 미생성 계정이 처음 탈퇴 상태가 됐을 때. 재시도는 제외한다. | `{}` |
+
+프로필 스냅샷은 변경된 필드만이 아니라 이벤트 시점의 공개 프로필 전체다. 값이 없는 필드는 `null`로 보낸다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `nickname` | string | 표시용 닉네임 원문 |
+| `statusMessage` | string 또는 `null` | 상태 메시지 |
+| `profileImageUrl` | string 또는 `null` | 프로필 이미지 URL |
+
+```json
+{
+  "eventId": "0b8f1c9e-2f4a-4d3b-9a51-6c2e7d8f9a10",
+  "eventType": "member.profile.updated",
+  "aggregateUuid": "3f2a7c1d-8e4b-4a6f-9c2d-5b1e0a7d4c93",
+  "occurredAt": "2026-12-10T04:40:19.529Z",
+  "payload": {"nickname": "루이", "statusMessage": "안녕하세요", "profileImageUrl": null}
+}
+```
+
+- 소비자는 필요한 필드만 반영한다. 예를 들어 닉네임만 쓰는 소비자는 `created`·`updated`의 `payload.nickname`을 저장한다.
+- `updated`는 닉네임이 바뀌지 않아도 발행될 수 있다. 스냅샷을 덮어쓰는 방식으로 처리하면 결과가 같다.
+- `withdrawn`에는 개인정보를 넣지 않는다. 소비자는 해당 UUID의 복제 데이터를 정리하고 이후 그 UUID의 프로필·팔로우 이벤트를 무시한다.
+- 탈퇴로 삭제되는 팔로우 관계마다 `member.follow.unfollowed`를 발행하지 않는다. 관계 정리는 `withdrawn` 하나로 전달한다.
+
+### `member.follow.v1`
+
+| `eventType` | 발행 조건 | `payload` |
+| --- | --- | --- |
+| `member.follow.followed` | 새 팔로우 관계가 확정됐을 때. 이미 팔로우 중인 요청과 확정 전 삭제된 대기 관계는 제외한다. | `{"followerUuid","followingUuid"}` |
+| `member.follow.unfollowed` | 기존 팔로우 관계를 삭제했을 때. 이미 언팔로우한 요청은 제외한다. | `{"followerUuid","followingUuid"}` |
+
+```json
+{
+  "eventId": "7d2e9a41-5c3b-4f8e-a1d6-2b9c0e4f7a58",
+  "eventType": "member.follow.followed",
+  "aggregateUuid": "3f2a7c1d-8e4b-4a6f-9c2d-5b1e0a7d4c93",
+  "occurredAt": "2026-12-10T04:41:02.114Z",
+  "payload": {"followerUuid": "3f2a7c1d-8e4b-4a6f-9c2d-5b1e0a7d4c93", "followingUuid": "9a6b4e2f-1d3c-4b7a-8e5f-0c2d6a9b3e71"}
+}
+```
+
+### 순서와 소비자 처리
+
+- 같은 토픽·같은 `aggregateUuid`의 이벤트는 발생 순서대로 소비된다. 같은 회원의 프로필 이벤트와 같은 팔로워의 팔로우·언팔로우는 순서가 유지된다.
+- 서로 다른 토픽이나 키 사이에는 순서를 보장하지 않는다. 회원 B의 `withdrawn`보다 B가 포함된 `followed`가 늦게 도착할 수 있으므로,
+  소비자는 탈퇴 UUID를 기록하고 이후 그 UUID가 포함된 이벤트를 무시한다.
+- 전달은 최소 1회다. 소비자는 `eventId`로 중복을 제거한다.
+
 ## 내부 JWT
 
 공통으로 HMAC 서명, `iss=gateway`, `aud`의 `member-service` 포함, 필수 `exp`와 만료 여부를 검증한다.

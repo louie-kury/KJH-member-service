@@ -116,6 +116,26 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
   클라이언트 재시도는 탈퇴 시 `404`, 다른 요청이 확정했으면 기존 관계로 성공한다.
 - 재가입 계정은 새 UUID를 사용하므로 tombstone과 정리 대상에 포함되지 않는다.
 
+## Kafka 이벤트 발행 (#29)
+
+이벤트 계약은 [API 계약](api.md#kafka-이벤트-발행-29)을 따른다. 이 절은 발행 구현이 지켜야 할 저장·발행 방식을 정한다. 아직 구현하지 않았다.
+
+- 상태 변경과 이벤트 기록은 Outbox로 묶는다. 유스케이스는 프로필·팔로우 문서 변경과 같은 MongoDB 트랜잭션에서 `outbox` 컬렉션에 이벤트를 저장한다.
+  저장소 커밋이 실패하면 이벤트도 남지 않고, 커밋된 변경은 이벤트를 잃지 않는다. Kafka 장애는 API 응답을 실패로 바꾸지 않는다.
+- outbox 문서는 공통 ERD의 outbox 컬럼과 같이 `eventId`, `eventType`, `aggregateUuid`, `payload`, `occurredAt`, `publishedAt`을 가진다.
+  `eventId`는 저장할 때 발급하고 재발행해도 바꾸지 않는다. `occurredAt`은 상태 변경 커밋 시각이다.
+- 발행기는 `publishedAt`이 없는 이벤트를 `aggregateUuid`별 저장 순서대로 Kafka에 보내고 브로커 확인 후 `publishedAt`을 기록한다.
+  확인 전 실패는 같은 `eventId`로 재시도하며, 기록 전 장애로 생기는 중복은 소비자의 `eventId` 중복 제거로 처리한다.
+  같은 `aggregateUuid`에서 앞 이벤트가 발행되지 않았으면 뒤 이벤트를 먼저 보내지 않는다.
+- 발행 조건은 저장소 연산 결과로 판단한다. 생성·언팔로우는 기존 포트의 `boolean` 결과, 수정은 실제 값 변경 여부, 탈퇴는 최초 tombstone 기록 여부,
+  팔로우는 대기 관계 확정 성공을 기준으로 한다. 이 판단에 필요한 포트 결과 변경은 발행 구현 이슈에서 정한다.
+- 탈퇴는 tombstone 기록과 `withdrawn` 이벤트 저장을 같은 트랜잭션으로 묶는다. 팔로우 관계 삭제는 기존처럼 멱등 재시도로 수렴하며 별도 이벤트를 만들지 않는다.
+
+미정 사항:
+
+- MongoDB 다중 문서 트랜잭션은 레플리카셋이 필요하다. 현재 기본 URI `mongodb://127.0.0.1:27018/member_service`는 단일 노드이므로 로컬·운영 Mongo를 단일 노드 이상 레플리카셋으로 바꿔야 한다.
+- 발행 주기, 발행 완료 outbox 보관 기간, Kafka 프로듀서 설정(`acks`, 멱등 프로듀서)은 발행 구현 이슈에서 정한다.
+
 ## 보안 경계
 
 - `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
