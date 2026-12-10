@@ -50,6 +50,18 @@ class FollowServiceTest {
     }
 
     @Test
+    void removesRelationshipCreatedWhileTargetWasWithdrawing() {
+        Profile follower = new Profile(followerId, "Follower", null, null);
+        when(profiles.find(followerId)).thenReturn(Optional.of(follower));
+        when(profiles.find(followingId))
+                .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)), Optional.empty());
+        when(follows.createIfAbsent(new Follow(followerId, followingId, NOW))).thenReturn(true);
+        var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
+        assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, exception.reason());
+        verify(follows).delete(followerId, followingId);
+    }
+
+    @Test
     void rejectsSelfFollowBeforeAccessingStorage() {
         var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followerId));
         assertEquals(FollowException.Reason.SELF_FOLLOW, exception.reason());

@@ -32,10 +32,24 @@ public final class FollowService implements ManageFollowUseCase {
     @Override
     public boolean follow(UUID followerId, UUID followingId) {
         Follow follow = new Follow(followerId, followingId, clock.instant());
+        requireMembers(followerId, followingId);
+        if (!follows.createIfAbsent(follow)) {
+            return false;
+        }
+        try {
+            // A withdrawal may have cleaned relationships between the check and the insert.
+            requireMembers(followerId, followingId);
+        } catch (FollowException exception) {
+            follows.delete(followerId, followingId);
+            throw exception;
+        }
+        return true;
+    }
+
+    private void requireMembers(UUID followerId, UUID followingId) {
         if (profiles.find(followerId).isEmpty() || profiles.find(followingId).isEmpty()) {
             throw new FollowException(FollowException.Reason.MEMBER_NOT_FOUND);
         }
-        return follows.createIfAbsent(follow);
     }
 
     @Override
