@@ -7,15 +7,15 @@ import java.util.UUID;
 
 public interface FollowStorePort {
 
-    // Stores the pair as invisible pending, or refreshes an existing pending one; Mongo TTL removes it unless confirmed.
-    // Returns false when the pair is already confirmed, preserving its original creation time.
-    boolean createPending(Follow follow);
+    // Stores the pair as invisible pending owned by the token, or takes over an existing pending one;
+    // Mongo TTL removes it unless confirmed. Returns false when the pair is already confirmed, preserving it.
+    boolean createPending(Follow follow, UUID token);
 
-    // Makes the pair visible. Returns false when the pair no longer exists, e.g. a withdrawal removed it.
-    boolean confirm(UUID followerId, UUID followingId);
+    // Makes the pair visible only while it is still pending under the same token; returns whether it did.
+    boolean confirm(UUID followerId, UUID followingId, UUID token);
 
-    // Removes the pair only while it is pending. Confirmed relationships are preserved.
-    void deletePending(UUID followerId, UUID followingId);
+    // Removes the pair only while it is still pending under the same token. Confirmed relationships are preserved.
+    void deletePending(UUID followerId, UUID followingId, UUID token);
 
     // Returns false when the pair is already absent. Other relationships are preserved.
     boolean delete(UUID followerId, UUID followingId);

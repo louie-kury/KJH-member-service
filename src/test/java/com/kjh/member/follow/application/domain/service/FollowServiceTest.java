@@ -2,9 +2,12 @@ package com.kjh.member.follow.application.domain.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -26,6 +29,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class FollowServiceTest {
 
@@ -40,22 +44,22 @@ class FollowServiceTest {
     void followsExistingMembersWithAccountUuidsAndUtcCreationTime() {
         existingProfiles();
         Follow follow = new Follow(followerId, followingId, NOW);
-        when(follows.createPending(follow)).thenReturn(true);
-        when(follows.confirm(followerId, followingId)).thenReturn(true);
+        when(follows.createPending(eq(follow), any())).thenReturn(true);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(true);
         assertTrue(service.follow(followerId, followingId));
         var order = inOrder(follows);
-        order.verify(follows).createPending(follow);
-        order.verify(follows).confirm(followerId, followingId);
+        order.verify(follows).createPending(eq(follow), any());
+        order.verify(follows).confirm(eq(followerId), eq(followingId), any());
     }
 
     @Test
     void repeatedFollowSucceedsWithoutCreatingAnotherRelationship() {
         existingProfiles();
-        when(follows.createPending(new Follow(followerId, followingId, NOW))).thenReturn(true, false);
-        when(follows.confirm(followerId, followingId)).thenReturn(true);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true, false);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(true);
         assertTrue(service.follow(followerId, followingId));
         assertFalse(service.follow(followerId, followingId));
-        verify(follows, times(1)).confirm(followerId, followingId);
+        verify(follows, times(1)).confirm(eq(followerId), eq(followingId), any());
     }
 
     @Test
@@ -64,11 +68,11 @@ class FollowServiceTest {
         when(profiles.find(followerId)).thenReturn(Optional.of(follower));
         when(profiles.find(followingId))
                 .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)), Optional.empty());
-        when(follows.createPending(new Follow(followerId, followingId, NOW))).thenReturn(true);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
         var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
         assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, exception.reason());
-        verify(follows).deletePending(followerId, followingId);
-        verify(follows, never()).confirm(followerId, followingId);
+        verify(follows).deletePending(eq(followerId), eq(followingId), any());
+        verify(follows, never()).confirm(eq(followerId), eq(followingId), any());
     }
 
     @Test
@@ -78,10 +82,10 @@ class FollowServiceTest {
         when(profiles.find(followingId))
                 .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)))
                 .thenThrow(outage);
-        when(follows.createPending(new Follow(followerId, followingId, NOW))).thenReturn(true);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
         assertSame(outage, assertThrows(ProfileException.class, () -> service.follow(followerId, followingId)));
-        verify(follows).deletePending(followerId, followingId);
-        verify(follows, never()).confirm(followerId, followingId);
+        verify(follows).deletePending(eq(followerId), eq(followingId), any());
+        verify(follows, never()).confirm(eq(followerId), eq(followingId), any());
     }
 
     @Test
@@ -92,20 +96,33 @@ class FollowServiceTest {
         when(profiles.find(followingId))
                 .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)))
                 .thenThrow(outage);
-        when(follows.createPending(new Follow(followerId, followingId, NOW))).thenReturn(true);
-        doThrow(cleanupFailure).when(follows).deletePending(followerId, followingId);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
+        doThrow(cleanupFailure).when(follows).deletePending(eq(followerId), eq(followingId), any());
         var thrown = assertThrows(ProfileException.class, () -> service.follow(followerId, followingId));
         assertSame(outage, thrown);
         assertSame(cleanupFailure, thrown.getSuppressed()[0]);
         // The pair is never confirmed, so it stays invisible until the TTL index removes it.
-        verify(follows, never()).confirm(followerId, followingId);
+        verify(follows, never()).confirm(eq(followerId), eq(followingId), any());
+    }
+
+    @Test
+    void confirmsAndCleansOnlyThePendingGenerationItCreated() {
+        existingProfiles();
+        var tokens = ArgumentCaptor.forClass(UUID.class);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), tokens.capture())).thenReturn(true);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(true);
+        service.follow(followerId, followingId);
+        service.follow(followerId, followingId);
+        verify(follows).confirm(followerId, followingId, tokens.getAllValues().get(0));
+        verify(follows).confirm(followerId, followingId, tokens.getAllValues().get(1));
+        assertNotEquals(tokens.getAllValues().get(0), tokens.getAllValues().get(1));
     }
 
     @Test
     void reportsFailureWhenWithdrawalRemovedPairBeforeConfirmation() {
         existingProfiles();
-        when(follows.createPending(new Follow(followerId, followingId, NOW))).thenReturn(true);
-        when(follows.confirm(followerId, followingId)).thenReturn(false);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(false);
         var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
     }
@@ -156,7 +173,7 @@ class FollowServiceTest {
     void propagatesStorageFailure() {
         existingProfiles();
         var failure = new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
-        when(follows.createPending(new Follow(followerId, followingId, NOW))).thenThrow(failure);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenThrow(failure);
         assertSame(failure, assertThrows(FollowException.class, () -> service.follow(followerId, followingId)));
     }
 

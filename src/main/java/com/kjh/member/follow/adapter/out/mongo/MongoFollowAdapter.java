@@ -51,10 +51,11 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
     }
 
     @Override
-    public boolean createPending(Follow follow) {
+    public boolean createPending(Follow follow, UUID token) {
         Query pending = pending(follow.followerId(), follow.followingId());
         Update claim = new Update().set("createdAt", follow.createdAt())
-                .set("pendingUntil", follow.createdAt().plus(PENDING_TTL));
+                .set("pendingUntil", follow.createdAt().plus(PENDING_TTL))
+                .set("pendingToken", Objects.requireNonNull(token, "token").toString());
         try {
             try {
                 mongo.upsert(pending, claim, FollowDocument.class);
@@ -69,19 +70,20 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
     }
 
     @Override
-    public boolean confirm(UUID followerId, UUID followingId) {
+    public boolean confirm(UUID followerId, UUID followingId, UUID token) {
         try {
-            return mongo.updateFirst(byPair(followerId, followingId), new Update().unset("pendingUntil"),
-                    FollowDocument.class).getMatchedCount() > 0;
+            return mongo.updateFirst(ownedPending(followerId, followingId, token),
+                    new Update().unset("pendingUntil").unset("pendingToken"), FollowDocument.class)
+                    .getModifiedCount() > 0;
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
     }
 
     @Override
-    public void deletePending(UUID followerId, UUID followingId) {
+    public void deletePending(UUID followerId, UUID followingId, UUID token) {
         try {
-            mongo.remove(pending(followerId, followingId), FollowDocument.class);
+            mongo.remove(ownedPending(followerId, followingId, token), FollowDocument.class);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
@@ -172,6 +174,11 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
 
     private static Query pending(UUID followerId, UUID followingId) {
         return byPair(followerId, followingId).addCriteria(Criteria.where("pendingUntil").exists(true));
+    }
+
+    private static Query ownedPending(UUID followerId, UUID followingId, UUID token) {
+        return pending(followerId, followingId).addCriteria(
+                Criteria.where("pendingToken").is(Objects.requireNonNull(token, "token").toString()));
     }
 
     private static Query byPair(UUID followerId, UUID followingId) {

@@ -33,7 +33,9 @@ public final class FollowService implements ManageFollowUseCase {
     public boolean follow(UUID followerId, UUID followingId) {
         Follow follow = new Follow(followerId, followingId, clock.instant());
         requireMembers(followerId, followingId);
-        if (!follows.createPending(follow)) {
+        // Each request confirms or removes only the pending generation it rechecked.
+        UUID token = UUID.randomUUID();
+        if (!follows.createPending(follow, token)) {
             return false;
         }
         try {
@@ -42,14 +44,14 @@ public final class FollowService implements ManageFollowUseCase {
         } catch (RuntimeException exception) {
             // If this cleanup also fails, the pending pair stays invisible until the TTL index removes it.
             try {
-                follows.deletePending(followerId, followingId);
+                follows.deletePending(followerId, followingId, token);
             } catch (RuntimeException cleanupFailure) {
                 exception.addSuppressed(cleanupFailure);
             }
             throw exception;
         }
-        if (!follows.confirm(followerId, followingId)) {
-            // A withdrawal removed the pair after the recheck; the client retry will observe the missing member.
+        if (!follows.confirm(followerId, followingId, token)) {
+            // A withdrawal removed this generation or another request took it over; the client retry sees the final state.
             throw new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
         }
         return true;

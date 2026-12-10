@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
@@ -168,7 +171,9 @@ class MongoFollowIntegrationTest {
                 if (!start.await(10, TimeUnit.SECONDS)) {
                     throw new IllegalStateException("Concurrent requests did not start");
                 }
-                return create(follow);
+                UUID token = UUID.randomUUID();
+                adapter.createPending(follow, token);
+                return adapter.confirm(follow.followerId(), follow.followingId(), token);
             };
             for (int i = 0; i < 8; i++) {
                 results.add(executor.submit(request));
@@ -181,7 +186,7 @@ class MongoFollowIntegrationTest {
                     created++;
                 }
             }
-            // Racers may each claim the same pending pair, but storage keeps one confirmed relationship.
+            // Racers take over the same pending pair, so at least the last owner confirms one relationship.
             assertTrue(created >= 1);
             assertEquals(1, mongo.getCollection("follows").countDocuments());
             assertEquals(1, adapter.count(follow.followerId(), FollowDirection.FOLLOWING));
@@ -281,7 +286,7 @@ class MongoFollowIntegrationTest {
                 .when(lookups).find(withdrawn);
         FollowStorePort store = spy(adapter);
         doThrow(new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE))
-                .when(store).deletePending(follower, withdrawn);
+                .when(store).deletePending(eq(follower), eq(withdrawn), any());
         Instant now = Instant.now();
         var service = new FollowService(store, lookups);
         assertThrows(ProfileException.class, () -> service.follow(follower, withdrawn));
@@ -307,18 +312,66 @@ class MongoFollowIntegrationTest {
     }
 
     @Test
-    void pendingPairIsHiddenUntilConfirmedAndCleanupKeepsConfirmedPairs() {
+    void pendingPairIsHiddenUntilConfirmedAndOnlyItsOwnerCanConfirmOrRemoveIt() {
         Follow follow = relationship();
-        assertTrue(adapter.createPending(follow));
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        assertTrue(adapter.createPending(follow, first));
         assertEquals(0, adapter.count(follow.followerId(), FollowDirection.FOLLOWING));
-        adapter.deletePending(follow.followerId(), follow.followingId());
+        // A later request takes over the pending pair; the earlier owner can no longer confirm or remove it.
+        assertTrue(adapter.createPending(follow, second));
+        assertFalse(adapter.confirm(follow.followerId(), follow.followingId(), first));
+        adapter.deletePending(follow.followerId(), follow.followingId(), first);
+        assertEquals(1, mongo.getCollection("follows").countDocuments());
+        adapter.deletePending(follow.followerId(), follow.followingId(), second);
         assertEquals(0, mongo.getCollection("follows").countDocuments());
-        assertFalse(adapter.confirm(follow.followerId(), follow.followingId()));
+        assertFalse(adapter.confirm(follow.followerId(), follow.followingId(), second));
         assertTrue(create(follow));
-        adapter.deletePending(follow.followerId(), follow.followingId());
-        assertFalse(adapter.createPending(follow));
+        UUID late = UUID.randomUUID();
+        adapter.deletePending(follow.followerId(), follow.followingId(), late);
+        assertFalse(adapter.createPending(follow, late));
         assertEquals(1, adapter.count(follow.followerId(), FollowDirection.FOLLOWING));
-        assertFalse(mongo.getCollection("follows").find().first().containsKey("pendingUntil"));
+        var stored = mongo.getCollection("follows").find().first();
+        assertFalse(stored.containsKey("pendingUntil"));
+        assertFalse(stored.containsKey("pendingToken"));
+    }
+
+    @Test
+    void staleRequestCannotConfirmPendingPairRecreatedAfterWithdrawal() throws Exception {
+        UUID follower = UUID.randomUUID();
+        UUID withdrawn = UUID.randomUUID();
+        profiles.createIfAbsent(follower, new Nickname("Stayer"));
+        profiles.createIfAbsent(withdrawn, new Nickname("Leaving"));
+        Follow lateFollow = new Follow(follower, withdrawn, Instant.now());
+        UUID requestB = UUID.randomUUID();
+        FollowStorePort storeA = spy(adapter);
+        // 1. Request A has inserted and rechecked its pending pair, and pauses before confirming.
+        doAnswer(confirmation -> {
+            // 2. Withdrawal writes the tombstone, removes A's pending pair and returns 204.
+            new WithdrawalService(profiles, adapter).withdraw(withdrawn);
+            // 3. Request B, which passed its first check before the withdrawal, inserts a new pending pair.
+            assertTrue(adapter.createPending(lateFollow, requestB));
+            return confirmation.callRealMethod();
+        }).when(storeA).confirm(eq(follower), eq(withdrawn), any());
+
+        // 4. A tries to confirm with its own token and must not confirm B's pair.
+        var exception = assertThrows(FollowException.class,
+                () -> new FollowService(storeA, profiles).follow(follower, withdrawn));
+        assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
+        assertEquals(0, adapter.count(withdrawn, FollowDirection.FOLLOWERS));
+        assertEquals(0, adapter.count(follower, FollowDirection.FOLLOWING));
+        Document pending = mongo.getCollection("follows").find().first();
+        assertNotNull(pending);
+        assertEquals(requestB.toString(), pending.getString("pendingToken"));
+        assertNotNull(pending.getDate("pendingUntil"));
+
+        // 5. B's recheck sees the tombstone and removes its own pending pair.
+        adapter.deletePending(follower, withdrawn, requestB);
+        assertEquals(0, mongo.getCollection("follows").countDocuments());
+        String path = "/api/members/me/following/" + withdrawn;
+        mvc.perform(post(path).servletPath(path).header("X-Internal-Token",
+                        token(follower, SECRET, "member-service", Instant.now().plusSeconds(60))))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -483,8 +536,10 @@ class MongoFollowIntegrationTest {
     }
 
     private boolean create(Follow follow) {
-        boolean created = adapter.createPending(follow);
-        assertTrue(adapter.confirm(follow.followerId(), follow.followingId()));
+        UUID token = UUID.randomUUID();
+        boolean created = adapter.createPending(follow, token);
+        // An already confirmed pair is preserved and has no pending generation to confirm.
+        assertEquals(created, adapter.confirm(follow.followerId(), follow.followingId(), token));
         return created;
     }
 
