@@ -73,7 +73,9 @@ class MongoProfileIntegrationTest {
     void setUp() {
         mongo.getCollection("profiles").deleteMany(new Document());
         var service = new ProfileService(adapter);
-        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(service, service))
+        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(service, service, accountId -> {
+                    throw new UnsupportedOperationException();
+                }))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
                 .build();

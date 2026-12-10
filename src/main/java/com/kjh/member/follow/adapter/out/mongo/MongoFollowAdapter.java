@@ -7,6 +7,7 @@ import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.domain.model.FollowSlice;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Objects;
@@ -14,6 +15,7 @@ import java.util.UUID;
 import org.bson.types.ObjectId;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.index.Index;
@@ -24,6 +26,8 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
+
+    static final Duration PENDING_TTL = Duration.ofMinutes(10);
 
     private final MongoTemplate mongo;
 
@@ -42,14 +46,44 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
         MongoIndexStartup.ensure("ix_follow_followers_page", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
                 .on("followingId", Sort.Direction.ASC).on("createdAt", Sort.Direction.DESC)
                 .on("_id", Sort.Direction.DESC).named("ix_follow_followers_page")));
+        MongoIndexStartup.ensure("ttl_follow_pending", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
+                .on("pendingUntil", Sort.Direction.ASC).expire(0).named("ttl_follow_pending")));
     }
 
     @Override
-    public boolean createIfAbsent(Follow follow) {
+    public boolean createPending(Follow follow, UUID token) {
+        Query pending = pending(follow.followerId(), follow.followingId());
+        Update claim = new Update().set("createdAt", follow.createdAt())
+                .set("pendingUntil", follow.createdAt().plus(PENDING_TTL))
+                .set("pendingToken", Objects.requireNonNull(token, "token").toString());
         try {
-            var result = mongo.upsert(byPair(follow.followerId(), follow.followingId()),
-                    new Update().setOnInsert("createdAt", follow.createdAt()), FollowDocument.class);
-            return result.getUpsertedId() != null;
+            try {
+                mongo.upsert(pending, claim, FollowDocument.class);
+                return true;
+            } catch (DuplicateKeyException exception) {
+                // The pair is confirmed, or a concurrent request inserted it as pending first.
+                return mongo.updateFirst(pending, claim, FollowDocument.class).getMatchedCount() > 0;
+            }
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public boolean confirm(UUID followerId, UUID followingId, UUID token) {
+        try {
+            return mongo.updateFirst(ownedPending(followerId, followingId, token),
+                    new Update().unset("pendingUntil").unset("pendingToken"), FollowDocument.class)
+                    .getModifiedCount() > 0;
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public void deletePending(UUID followerId, UUID followingId, UUID token) {
+        try {
+            mongo.remove(ownedPending(followerId, followingId, token), FollowDocument.class);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
@@ -66,7 +100,7 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
 
     @Override
     public FollowSlice find(UUID accountId, FollowDirection direction, int limit, String cursor) {
-        Criteria criteria = Criteria.where(ownerField(direction)).is(accountId.toString());
+        Criteria criteria = confirmed(ownerField(direction), accountId);
         if (cursor != null) {
             criteria = new Criteria().andOperator(criteria, afterCursor(cursor));
         }
@@ -86,8 +120,18 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
     @Override
     public long count(UUID accountId, FollowDirection direction) {
         try {
-            return mongo.count(Query.query(Criteria.where(ownerField(direction)).is(accountId.toString())),
-                    FollowDocument.class);
+            return mongo.count(Query.query(confirmed(ownerField(direction), accountId)), FollowDocument.class);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public void deleteAll(UUID accountId) {
+        String id = Objects.requireNonNull(accountId, "accountId").toString();
+        try {
+            mongo.remove(Query.query(new Criteria().orOperator(
+                    Criteria.where("followerId").is(id), Criteria.where("followingId").is(id))), FollowDocument.class);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
@@ -122,6 +166,19 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
     private static String encodeCursor(FollowDocument document) {
         String value = document.createdAt().toEpochMilli() + ":" + document.id();
         return Base64.getUrlEncoder().withoutPadding().encodeToString(value.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static Criteria confirmed(String ownerField, UUID accountId) {
+        return Criteria.where(ownerField).is(accountId.toString()).and("pendingUntil").exists(false);
+    }
+
+    private static Query pending(UUID followerId, UUID followingId) {
+        return byPair(followerId, followingId).addCriteria(Criteria.where("pendingUntil").exists(true));
+    }
+
+    private static Query ownedPending(UUID followerId, UUID followingId, UUID token) {
+        return pending(followerId, followingId).addCriteria(
+                Criteria.where("pendingToken").is(Objects.requireNonNull(token, "token").toString()));
     }
 
     private static Query byPair(UUID followerId, UUID followingId) {

@@ -18,6 +18,7 @@
 | `GET /api/members/{accountId}/following` | 로그인 사용자 | `200`, 팔로잉 목록·다음 커서 |
 | `GET /api/members/{accountId}/follow-counts` | 로그인 사용자 | `200`, 팔로워·팔로잉 수 |
 | `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
+| `DELETE /api/internal/profiles/{accountId}` | Auth, `profiles:withdraw` | 정리 완료 시 최초·재요청 모두 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
 
 성공 응답은 Auth와 같은 `code`, `data` 형식을 사용한다. 프로필의 nullable 필드도 응답에 포함한다.
@@ -97,7 +98,20 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 | 저장소 실패 | `503 SERVICE_UNAVAILABLE` |
 
 성공 응답은 JSON을 포함하지 않는다. 오류는 기존 `code`, `errorCode`, `message`, 선택적 `details` 형식을 따른다.
-차단·비공개·승인·탈퇴 정책과 피드·알림 연동은 포함하지 않는다.
+차단·비공개·승인 정책과 피드·알림 연동은 포함하지 않는다. 탈퇴 회원은 아래 탈퇴 정리 계약을 따른다.
+
+## 탈퇴 회원 정리 (#27)
+
+Auth는 회원탈퇴를 커밋한 뒤 Gateway를 거쳐 `DELETE /api/internal/profiles/{accountId}`를 호출한다.
+요청 본문은 없으며 `accountId`는 탈퇴한 계정의 표준 UUID다. Member 장애는 Auth 탈퇴를 되돌리지 않는다.
+
+- `204`: 프로필 개인정보 제거와 양방향 팔로우 관계 삭제가 모두 커밋됐다. 이미 정리했거나 프로필이 없던 계정도 `204`다.
+- `400`: UUID 형식 오류, `401`·`403`: 내부 토큰 또는 `profiles:withdraw` 권한 오류, `503`: 저장소 장애다.
+- Auth는 `204`만 완료로 판단하고, 그 외 응답·시간 초과·응답 유실은 같은 요청으로 재시도한다. 재시도는 안전하며 별도 상태 조회 API는 두지 않는다.
+
+정리 후 해당 UUID의 프로필은 본인·내부 조회, 수정, 팔로우 대상에서 `404`로 처리하고 팔로워·팔로잉 목록과 수에서 제외한다.
+닉네임은 해제되어 다른 계정이 사용할 수 있다. 같은 UUID의 초기 프로필 생성은 `204`로 응답하지만 프로필을 되살리지 않는다.
+재가입 계정은 새 UUID를 사용하므로 영향을 받지 않는다.
 
 ## 팔로워·팔로잉 조회 (#7)
 
@@ -151,7 +165,7 @@ JJWT의 HMAC 키 길이에 따른 서명 알고리즘 선택과 호환되도록 
 | `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 |
 | 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 |
 | `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 |
-| 접근 | `GET`, `PATCH /api/members/me`, 팔로우 `POST`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회 |
+| 접근 | `GET`, `PATCH /api/members/me`, 팔로우 `POST`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회, `profiles:withdraw`는 탈퇴 정리 |
 
 Gateway는 Auth 전용 서비스 자격을 검증한 뒤 서비스 토큰을 발급해야 한다.
 서비스 토큰의 `sub`는 수정 대상 계정이 아니며, 생성할 UUID는 URL 경로에서 받는다.

@@ -2,10 +2,13 @@ package com.kjh.member.profile.adapter.in.web;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -23,6 +26,7 @@ import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCa
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.security.InternalTokenVerifier;
+import com.kjh.member.withdrawal.application.port.in.WithdrawMemberUseCase;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
@@ -44,11 +48,12 @@ class ProfileApiTest {
     private final UUID accountId = UUID.randomUUID();
     private final ManageProfileUseCase profiles = mock(ManageProfileUseCase.class);
     private final CheckNicknameAvailabilityUseCase nicknames = mock(CheckNicknameAvailabilityUseCase.class);
+    private final WithdrawMemberUseCase withdrawals = mock(WithdrawMemberUseCase.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(profiles, nicknames))
+        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(profiles, nicknames, withdrawals))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
                 .build();
@@ -170,6 +175,32 @@ class ProfileApiTest {
                 .andExpect(status().isForbidden());
         mvc.perform(service(get(ME), ME, "profiles:create")).andExpect(status().isForbidden());
         verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
+    void authServiceWithWithdrawScopeCleansUpAndRetriesReturnNoContent() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        mvc.perform(service(delete(path), path, "profiles:withdraw")).andExpect(status().isNoContent());
+        mvc.perform(service(delete(path), path, "profiles:withdraw")).andExpect(status().isNoContent());
+        verify(withdrawals, times(2)).withdraw(accountId);
+
+        doThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE)).when(withdrawals).withdraw(accountId);
+        mvc.perform(service(delete(path), path, "profiles:withdraw")).andExpect(status().isServiceUnavailable());
+        String invalid = "/api/internal/profiles/not-a-uuid";
+        mvc.perform(service(delete(invalid), invalid, "profiles:withdraw")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void withdrawalRejectsMissingTokenUserTokenAndOtherScopes() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        mvc.perform(delete(path).servletPath(path)).andExpect(status().isUnauthorized());
+        mvc.perform(user(delete(path), path)).andExpect(status().isForbidden());
+        mvc.perform(service(delete(path), path, "profiles:create")).andExpect(status().isForbidden());
+        mvc.perform(service(delete(path), path, "nicknames:read")).andExpect(status().isForbidden());
+        mvc.perform(service(post(path), path, "profiles:withdraw").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(profiles, nicknames, withdrawals);
     }
 
     @Test

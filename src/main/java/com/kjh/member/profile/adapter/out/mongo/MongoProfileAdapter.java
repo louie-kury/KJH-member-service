@@ -6,6 +6,7 @@ import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -43,11 +44,11 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
             if (mongo.exists(byId(accountId), ProfileDocument.class)) {
                 return false;
             }
-            mongo.insert(new ProfileDocument(accountId.toString(), nickname.value(), nickname.key(), null, null));
+            mongo.insert(new ProfileDocument(accountId.toString(), nickname.value(), nickname.key(), null, null, null));
             return true;
         } catch (DuplicateKeyException exception) {
-            // A concurrent retry for the same UUID must not become a nickname conflict.
-            if (find(accountId).isPresent()) {
+            // A concurrent retry or withdrawal for the same UUID must not become a nickname conflict.
+            if (mongo.exists(byId(accountId), ProfileDocument.class)) {
                 return false;
             }
             throw new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception);
@@ -59,7 +60,7 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
     @Override
     public Optional<Profile> find(UUID accountId) {
         try {
-            return Optional.ofNullable(mongo.findById(accountId.toString(), ProfileDocument.class))
+            return Optional.ofNullable(mongo.findOne(activeById(accountId), ProfileDocument.class))
                     .map(ProfileDocument::toProfile);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
@@ -73,7 +74,8 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         }
         try {
             var ids = accountIds.stream().map(UUID::toString).toList();
-            return mongo.find(Query.query(Criteria.where("_id").in(ids)), ProfileDocument.class)
+            return mongo.find(Query.query(Criteria.where("_id").in(ids).and("withdrawnAt").exists(false)),
+                            ProfileDocument.class)
                     .stream().map(ProfileDocument::toProfile).toList();
         } catch (DataAccessException exception) {
             throw unavailable(exception);
@@ -93,7 +95,7 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
             update.set("profileImageUrl", null);
         }
         try {
-            return Optional.ofNullable(mongo.findAndModify(byId(accountId), update,
+            return Optional.ofNullable(mongo.findAndModify(activeById(accountId), update,
                     FindAndModifyOptions.options().returnNew(true), ProfileDocument.class))
                     .map(ProfileDocument::toProfile);
         } catch (DuplicateKeyException exception) {
@@ -110,6 +112,23 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
+    }
+
+    @Override
+    public void withdraw(UUID accountId, Instant withdrawnAt) {
+        // Nicknames cannot contain ':', so this key releases the nickname and stays unique per UUID.
+        Update update = new Update().min("withdrawnAt", withdrawnAt)
+                .set("nicknameKey", "withdrawn:" + accountId)
+                .unset("nickname").unset("statusMessage").unset("profileImageUrl");
+        try {
+            mongo.upsert(byId(accountId), update, ProfileDocument.class);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    private static Query activeById(UUID accountId) {
+        return Query.query(Criteria.where("_id").is(accountId.toString()).and("withdrawnAt").exists(false));
     }
 
     private static Query byId(UUID accountId) {

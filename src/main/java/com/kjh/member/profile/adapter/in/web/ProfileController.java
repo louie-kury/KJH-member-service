@@ -5,15 +5,18 @@ import com.kjh.member.profile.adapter.in.web.docs.CreateProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.GetProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.NicknameAvailabilityDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.PatchProfileDocumentation;
+import com.kjh.member.profile.adapter.in.web.docs.WithdrawProfileDocumentation;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
 import com.kjh.member.security.InternalTokenFilter;
+import com.kjh.member.withdrawal.application.port.in.WithdrawMemberUseCase;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,10 +35,13 @@ public final class ProfileController {
 
     private final ManageProfileUseCase profiles;
     private final CheckNicknameAvailabilityUseCase nicknames;
+    private final WithdrawMemberUseCase withdrawals;
 
-    public ProfileController(ManageProfileUseCase profiles, CheckNicknameAvailabilityUseCase nicknames) {
+    public ProfileController(ManageProfileUseCase profiles, CheckNicknameAvailabilityUseCase nicknames,
+            WithdrawMemberUseCase withdrawals) {
         this.profiles = profiles;
         this.nicknames = nicknames;
+        this.withdrawals = withdrawals;
     }
 
     @GetMapping("/api/members/me")
@@ -65,6 +71,13 @@ public final class ProfileController {
         }
         return ResponseEntity.status(201).body(new SuccessResponse(201,
                 new ProfileResponse(uuid, nickname.value(), null, null)));
+    }
+
+    @DeleteMapping("/api/internal/profiles/{accountId}")
+    @WithdrawProfileDocumentation
+    public ResponseEntity<Void> withdraw(@PathVariable String accountId) {
+        withdrawals.withdraw(ProfileWebMapper.accountId(accountId));
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/api/internal/profiles/{accountId}")
