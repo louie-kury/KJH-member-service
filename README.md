@@ -16,6 +16,7 @@ docker compose up -d --wait
 .\gradlew.bat build
 $env:MEMBER_MONGODB_URI = 'mongodb://127.0.0.1:27018/member_service'
 $env:KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
+$env:MEMBER_OUTBOX_RELAY_ENABLED = 'true'
 $env:EUREKA_CLIENT_SERVICEURL_DEFAULTZONE = 'http://localhost:8761/eureka/'
 $env:EUREKA_INSTANCE_HOSTNAME = 'localhost'
 .\gradlew.bat bootRun
@@ -37,6 +38,8 @@ Kafka 이벤트 Outbox(#33)는 MongoDB 트랜잭션을 사용하므로 MongoDB�
 레플리카셋 멤버 주소가 컨테이너 내부 주소(`127.0.0.1:27017`)이므로 로컬 URI에는 `replicaSet` 옵션을 붙이지 않습니다.
 
 Compose는 Kafka(`127.0.0.1:9092`)도 함께 띄웁니다. 주소는 `KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 지정합니다. Kafka가 멈춰도 API는 성공하며, 이벤트는 outbox에 남았다가 Kafka가 복구되면 발행됩니다.
+
+outbox 발행기는 기본적으로 비활성화합니다. 위 로컬 실행 예시는 독립된 로컬 DB에만 연결한 상태에서 발행기를 켭니다. 공유 Atlas DB를 사용하는 개발 배포에서는 발행기를 끄고 운영 배포 한 곳에서만 켭니다. 개발 환경의 쓰기 작업도 공유 outbox에 저장되어 운영 Kafka로 발행됩니다. 공유 DB에 연결한 로컬 앱에서는 `MEMBER_OUTBOX_RELAY_ENABLED=true`를 설정하지 않습니다.
 
 ```powershell
 docker compose exec mongo mongosh --quiet --eval 'db.hello().setName'

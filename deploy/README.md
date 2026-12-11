@@ -34,6 +34,10 @@ docker compose --env-file .env -f deploy/service.yml up
 
 운영 워크플로는 새 Secret이 없으면 기존 `vars.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.INTERNAL_AUTH_SECRET` 순서로 선택해 `INTERNAL_JWT_SECRET`으로 전달합니다. 운영 Secret과 배포는 별도로 전환합니다.
 
+공유 DB의 outbox는 운영 인스턴스 한 곳에서만 발행합니다. 워크플로가 `MEMBER_OUTBOX_RELAY_ENABLED`를 개발에서는 `false`, 운영에서는 `true`로 고정해 전달하며, GitHub Variable을 추가할 필요는 없습니다. 앱과 Compose의 기본값은 `false`입니다. 비활성 인스턴스는 발행기 빈을 생성하지 않으므로 outbox 조회·전송·발행 완료 처리를 하지 않습니다. 개발 요청으로 저장한 이벤트도 운영 발행기가 운영 Kafka로 전송합니다. 운영 발행기가 중단되면 이벤트는 공유 outbox에 남았다가 운영 복구 후 발행됩니다. 운영 인스턴스를 늘릴 때도 같은 DB의 발행기는 한 곳에서만 켭니다.
+
+전환할 때는 기존 개발 발행기를 먼저 중지하거나 새 이미지로 개발 배포를 완료해 비활성화한 뒤 운영을 배포합니다. 이전 이미지의 개발 앱은 새 환경변수를 지원하지 않으므로 값만 추가해서는 발행을 막을 수 없습니다. 이미 다른 Kafka로 발행 완료 처리된 이벤트는 이 설정 변경으로 복구되지 않으므로 기존 데이터의 재처리 여부는 별도로 확인합니다.
+
 변수·Secret 변경 후에는 재배포해야 컨테이너에 반영됩니다. `.env`는 GitHub Actions에 자동 전달되지 않으며 `bootRun`도 자동으로 읽지 않습니다.
 
 배포는 이 저장소의 `deploy/service.yml` 만 사용하고, 네트워크 `louiekury-network` 에 붙습니다. 프로젝트 이름은 `deploy-service` 입니다. 바꾸려면 변수 `COMPOSE_PROJECT_NAME`, `DOCKER_NETWORK` 를 둡니다.

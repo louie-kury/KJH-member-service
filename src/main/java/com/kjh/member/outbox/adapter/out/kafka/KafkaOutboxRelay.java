@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -23,6 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 
 // Publishes committed outbox events at least once; consumers drop duplicates by eventId.
 @Component
+@ConditionalOnProperty(prefix = "member.outbox.relay", name = "enabled", havingValue = "true")
 public class KafkaOutboxRelay {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(KafkaOutboxRelay.class);

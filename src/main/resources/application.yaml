@@ -36,5 +36,8 @@ eureka:
     hostname: ${EUREKA_INSTANCE_HOSTNAME}
 
 member:
+  outbox:
+    relay:
+      enabled: ${MEMBER_OUTBOX_RELAY_ENABLED:false}
   security:
     internal-token-secret: ${INTERNAL_JWT_SECRET:}
