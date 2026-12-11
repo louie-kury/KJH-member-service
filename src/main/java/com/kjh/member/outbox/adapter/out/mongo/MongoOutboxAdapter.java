@@ -34,15 +34,15 @@ public class MongoOutboxAdapter implements OutboxStorePort, InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        MongoIndexStartup.ensure("uk_outbox_event_id", () -> mongo.indexOps(OutboxDocument.class).createIndex(
-                new Index().on("eventId", Sort.Direction.ASC).unique().named("uk_outbox_event_id")));
+        MongoIndexStartup.ensure(mongo.indexOps(OutboxDocument.class),
+                new Index().on("eventId", Sort.Direction.ASC).unique().named("uk_outbox_event_id"));
         // Unpublished events have no publishedAt, so the TTL index removes only published ones.
-        MongoIndexStartup.ensure("ttl_outbox_published", () -> mongo.indexOps(OutboxDocument.class).createIndex(
+        MongoIndexStartup.ensure(mongo.indexOps(OutboxDocument.class),
                 new Index().on("publishedAt", Sort.Direction.ASC).expire(PUBLISHED_RETENTION)
-                        .named("ttl_outbox_published")));
-        MongoIndexStartup.ensure("uk_outbox_aggregate_sequence", () -> mongo.indexOps(OutboxDocument.class)
-                .createIndex(new Index().on("aggregateUuid", Sort.Direction.ASC).on("sequence", Sort.Direction.ASC)
-                        .unique().named("uk_outbox_aggregate_sequence")));
+                        .named("ttl_outbox_published"));
+        MongoIndexStartup.ensure(mongo.indexOps(OutboxDocument.class), new Index()
+                .on("aggregateUuid", Sort.Direction.ASC).on("sequence", Sort.Direction.ASC)
+                .unique().named("uk_outbox_aggregate_sequence"));
     }
 
     @Override

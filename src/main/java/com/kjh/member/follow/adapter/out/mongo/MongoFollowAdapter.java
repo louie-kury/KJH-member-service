@@ -37,17 +37,17 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        MongoIndexStartup.ensure("uk_follow_pair", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
+        MongoIndexStartup.ensure(mongo.indexOps(FollowDocument.class), new Index()
                 .on("followerId", Sort.Direction.ASC).on("followingId", Sort.Direction.ASC)
-                .unique().named("uk_follow_pair")));
-        MongoIndexStartup.ensure("ix_follow_following_page", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
+                .unique().named("uk_follow_pair"));
+        MongoIndexStartup.ensure(mongo.indexOps(FollowDocument.class), new Index()
                 .on("followerId", Sort.Direction.ASC).on("createdAt", Sort.Direction.DESC)
-                .on("_id", Sort.Direction.DESC).named("ix_follow_following_page")));
-        MongoIndexStartup.ensure("ix_follow_followers_page", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
+                .on("_id", Sort.Direction.DESC).named("ix_follow_following_page"));
+        MongoIndexStartup.ensure(mongo.indexOps(FollowDocument.class), new Index()
                 .on("followingId", Sort.Direction.ASC).on("createdAt", Sort.Direction.DESC)
-                .on("_id", Sort.Direction.DESC).named("ix_follow_followers_page")));
-        MongoIndexStartup.ensure("ttl_follow_pending", () -> mongo.indexOps(FollowDocument.class).createIndex(new Index()
-                .on("pendingUntil", Sort.Direction.ASC).expire(0).named("ttl_follow_pending")));
+                .on("_id", Sort.Direction.DESC).named("ix_follow_followers_page"));
+        MongoIndexStartup.ensure(mongo.indexOps(FollowDocument.class), new Index()
+                .on("pendingUntil", Sort.Direction.ASC).expire(0).named("ttl_follow_pending"));
     }
 
     @Override
