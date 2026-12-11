@@ -53,10 +53,29 @@ class InternalTokenVerifierTest {
     }
 
     @Test
+    void verifiesModerationSelfSignedServiceIdentity() {
+        var identity = verifier.verify(sign(moderation().claim("scope", "member-status:read"), SECRET));
+        assertTrue(identity.isService());
+        assertTrue(identity.grants("moderation-service", "member-status:read"));
+        assertFalse(identity.grants("auth-service", "member-status:read"));
+    }
+
+    @Test
+    void moderationIssuerCannotSignUserOrOtherServiceTokens() {
+        assertRejected(sign(user().issuer("moderation-service"), SECRET));
+        assertRejected(sign(service().issuer("moderation-service"), SECRET));
+        assertRejected(sign(user().issuer(null), SECRET));
+        assertRejected(sign(moderation().audience().clear().add("moderation-service").and(), SECRET));
+    }
+
+    @Test
     void requiresIssuedAtAndShortLifetimeForServiceTokens() {
         assertRejected(sign(service().issuedAt(null), SECRET));
         assertRejected(sign(service().issuedAt(Date.from(NOW.plusSeconds(1))), SECRET));
         assertRejected(sign(service().expiration(Date.from(NOW.plusSeconds(61))), SECRET));
+        assertRejected(sign(moderation().issuedAt(null), SECRET));
+        assertRejected(sign(moderation().expiration(Date.from(NOW.plusSeconds(61))), SECRET));
+        assertRejected(sign(moderation().expiration(Date.from(NOW.minusSeconds(1))), SECRET));
         assertThrows(IllegalStateException.class, () -> new InternalTokenVerifier("short"));
     }
 
@@ -67,6 +86,10 @@ class InternalTokenVerifierTest {
 
     private static JwtBuilder service() {
         return user().subject("auth-service");
+    }
+
+    private static JwtBuilder moderation() {
+        return user().issuer("moderation-service").subject("moderation-service");
     }
 
     private static String sign(JwtBuilder builder, String secret) {

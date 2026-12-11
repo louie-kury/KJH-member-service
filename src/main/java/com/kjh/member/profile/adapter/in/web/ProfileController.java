@@ -3,12 +3,14 @@ package com.kjh.member.profile.adapter.in.web;
 import com.kjh.member.common.adapter.in.web.SuccessResponse;
 import com.kjh.member.profile.adapter.in.web.docs.CreateProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.GetProfileDocumentation;
+import com.kjh.member.profile.adapter.in.web.docs.MemberStatusDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.NicknameAvailabilityDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.PatchProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.WithdrawProfileDocumentation;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
+import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.withdrawal.application.port.in.WithdrawMemberUseCase;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -36,12 +38,14 @@ public final class ProfileController {
     private final ManageProfileUseCase profiles;
     private final CheckNicknameAvailabilityUseCase nicknames;
     private final WithdrawMemberUseCase withdrawals;
+    private final ReadMemberStatusUseCase statuses;
 
     public ProfileController(ManageProfileUseCase profiles, CheckNicknameAvailabilityUseCase nicknames,
-            WithdrawMemberUseCase withdrawals) {
+            WithdrawMemberUseCase withdrawals, ReadMemberStatusUseCase statuses) {
         this.profiles = profiles;
         this.nicknames = nicknames;
         this.withdrawals = withdrawals;
+        this.statuses = statuses;
     }
 
     @GetMapping("/api/members/me")
@@ -84,6 +88,12 @@ public final class ProfileController {
     public ResponseEntity<Void> exists(@PathVariable String accountId) {
         profiles.get(ProfileWebMapper.accountId(accountId));
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/api/internal/members/{accountId}/status")
+    @MemberStatusDocumentation
+    public SuccessResponse status(@PathVariable UUID accountId) {
+        return new SuccessResponse(200, Map.of("status", statuses.status(accountId).name()));
     }
 
     @GetMapping("/api/internal/nicknames/availability")

@@ -23,7 +23,7 @@ public class OpenApiConfiguration {
         var components = new Components()
                 .addSecuritySchemes("internalToken", new SecurityScheme().type(SecurityScheme.Type.APIKEY)
                         .in(SecurityScheme.In.HEADER).name("X-Internal-Token")
-                        .description("Gateway가 발급한 내부 토큰입니다. Bearer 없이 입력합니다."))
+                        .description("Gateway 또는 Moderation 서비스가 발급한 내부 토큰입니다. Bearer 없이 입력합니다."))
                 .addSecuritySchemes("authServiceKey", new SecurityScheme().type(SecurityScheme.Type.APIKEY)
                         .in(SecurityScheme.In.HEADER).name("X-Auth-Service-Key")
                         .description("Auth 서비스 전용 키입니다. 프런트에서는 사용하지 않습니다."));

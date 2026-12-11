@@ -18,12 +18,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
+import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
+import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.security.InternalTokenVerifier;
 import com.kjh.member.withdrawal.application.port.in.WithdrawMemberUseCase;
@@ -49,11 +51,12 @@ class ProfileApiTest {
     private final ManageProfileUseCase profiles = mock(ManageProfileUseCase.class);
     private final CheckNicknameAvailabilityUseCase nicknames = mock(CheckNicknameAvailabilityUseCase.class);
     private final WithdrawMemberUseCase withdrawals = mock(WithdrawMemberUseCase.class);
+    private final ReadMemberStatusUseCase statuses = mock(ReadMemberStatusUseCase.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(profiles, nicknames, withdrawals))
+        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(profiles, nicknames, withdrawals, statuses))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
                 .build();
@@ -230,6 +233,40 @@ class ProfileApiTest {
         mvc.perform(user(get(ME), ME)).andExpect(status().isServiceUnavailable());
     }
 
+    @Test
+    void moderationReadsMemberStatusAndMissingMemberIsNotFound() throws Exception {
+        String path = "/api/internal/members/" + accountId + "/status";
+        when(statuses.status(accountId)).thenReturn(MemberStatus.ACTIVE, MemberStatus.WITHDRAWN)
+                .thenThrow(new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND),
+                        new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
+        mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.data.status").value("ACTIVE"));
+        mvc.perform(moderation(get(path), path, "member-status:read"))
+                .andExpect(jsonPath("$.data.status").value("WITHDRAWN"));
+        mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404)).andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
+        mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isServiceUnavailable());
+        String invalid = "/api/internal/members/not-a-uuid/status";
+        mvc.perform(moderation(get(invalid), invalid, "member-status:read")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void memberStatusRequiresModerationServiceWithReadScope() throws Exception {
+        String path = "/api/internal/members/" + accountId + "/status";
+        mvc.perform(get(path).servletPath(path)).andExpect(status().isUnauthorized());
+        mvc.perform(user(get(path), path)).andExpect(status().isForbidden());
+        mvc.perform(moderation(get(path), path, "profiles:create")).andExpect(status().isForbidden());
+        // Auth service tokens cannot read status even with the scope, and Gateway cannot sign as Moderation.
+        mvc.perform(service(get(path), path, "member-status:read")).andExpect(status().isForbidden());
+        mvc.perform(get(path).servletPath(path).header("X-Internal-Token",
+                token("gateway", "moderation-service", "member-status:read"))).andExpect(status().isUnauthorized());
+        // A Moderation token must not reach Auth-only or user APIs.
+        String profile = "/api/internal/profiles/" + accountId;
+        mvc.perform(moderation(delete(profile), profile, "profiles:withdraw")).andExpect(status().isForbidden());
+        mvc.perform(moderation(get(ME), ME, "member-status:read")).andExpect(status().isForbidden());
+        verifyNoInteractions(profiles, nicknames, withdrawals, statuses);
+    }
+
     private MockHttpServletRequestBuilder user(MockHttpServletRequestBuilder request, String path) {
         return request.servletPath(path).header("X-Internal-Token", token(accountId.toString(), null));
     }
@@ -238,9 +275,18 @@ class ProfileApiTest {
         return request.servletPath(path).header("X-Internal-Token", token("auth-service", scope));
     }
 
+    private MockHttpServletRequestBuilder moderation(MockHttpServletRequestBuilder request, String path, String scope) {
+        return request.servletPath(path)
+                .header("X-Internal-Token", token("moderation-service", "moderation-service", scope));
+    }
+
     private static String token(String subject, String scope) {
+        return token("gateway", subject, scope);
+    }
+
+    private static String token(String issuer, String subject, String scope) {
         Instant now = Instant.now();
-        var builder = Jwts.builder().issuer("gateway").audience().add("member-service").and()
+        var builder = Jwts.builder().issuer(issuer).audience().add("member-service").and()
                 .subject(subject).issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(60)));
         if (scope != null) {
             builder.claim("scope", scope);

@@ -1,6 +1,7 @@
 package com.kjh.member.profile.adapter.out.mongo;
 
 import com.kjh.member.common.MongoIndexStartup;
+import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
@@ -57,6 +58,18 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         try {
             return Optional.ofNullable(mongo.findOne(activeById(accountId), ProfileDocument.class))
                     .map(ProfileDocument::toProfile);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
+    public Optional<MemberStatus> findStatus(UUID accountId) {
+        Query query = byId(accountId);
+        query.fields().include("withdrawnAt");
+        try {
+            return Optional.ofNullable(mongo.findOne(query, ProfileDocument.class))
+                    .map(document -> document.withdrawnAt() == null ? MemberStatus.ACTIVE : MemberStatus.WITHDRAWN);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }

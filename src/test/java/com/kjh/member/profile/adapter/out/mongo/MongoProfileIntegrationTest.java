@@ -13,6 +13,7 @@ import com.kjh.member.outbox.adapter.out.mongo.MongoOutboxAdapter;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
 import com.kjh.member.profile.adapter.in.web.ProfileController;
+import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
@@ -83,10 +84,25 @@ class MongoProfileIntegrationTest {
         var service = new ProfileService(adapter, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
         mvc = MockMvcBuilders.standaloneSetup(new ProfileController(service, service, accountId -> {
                     throw new UnsupportedOperationException();
-                }))
+                }, service))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
                 .build();
+    }
+
+    @Test
+    void statusDistinguishesActiveWithdrawnAndMissingMembers() {
+        UUID active = UUID.randomUUID();
+        UUID withdrawn = UUID.randomUUID();
+        UUID tombstoneOnly = UUID.randomUUID();
+        adapter.createIfAbsent(active, new Nickname("Hello"));
+        adapter.createIfAbsent(withdrawn, new Nickname("Other"));
+        adapter.withdraw(withdrawn, java.time.Instant.parse("2026-12-11T00:00:00Z"));
+        adapter.withdraw(tombstoneOnly, java.time.Instant.parse("2026-12-11T00:00:00Z"));
+        assertEquals(java.util.Optional.of(MemberStatus.ACTIVE), adapter.findStatus(active));
+        assertEquals(java.util.Optional.of(MemberStatus.WITHDRAWN), adapter.findStatus(withdrawn));
+        assertEquals(java.util.Optional.of(MemberStatus.WITHDRAWN), adapter.findStatus(tombstoneOnly));
+        assertTrue(adapter.findStatus(UUID.randomUUID()).isEmpty());
     }
 
     @Test

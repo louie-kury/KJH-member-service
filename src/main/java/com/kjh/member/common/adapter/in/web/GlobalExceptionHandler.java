@@ -34,6 +34,7 @@ public final class GlobalExceptionHandler {
     ResponseEntity<ErrorResponse> profile(ProfileException exception) {
         return switch (exception.reason()) {
             case PROFILE_NOT_FOUND -> error(404, exception.reason().name(), "프로필을 찾을 수 없습니다.");
+            case MEMBER_NOT_FOUND -> error(404, exception.reason().name(), "회원 프로필을 찾을 수 없습니다.");
             case NICKNAME_ALREADY_EXISTS -> error(409, exception.reason().name(),
                     "이미 사용 중인 닉네임입니다.");
             case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 한 개 이상 입력해 주세요.");

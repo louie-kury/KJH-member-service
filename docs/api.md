@@ -20,6 +20,7 @@
 | `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
 | `DELETE /api/internal/profiles/{accountId}` | Auth, `profiles:withdraw` | 정리 완료 시 최초·재요청 모두 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
+| `GET /api/internal/members/{accountId}/status` | Moderation, `member-status:read` | `200`, 회원 상태 |
 
 성공 응답은 Auth와 같은 `code`, `data` 형식을 사용한다. 프로필의 nullable 필드도 응답에 포함한다.
 
@@ -112,6 +113,17 @@ Auth는 회원탈퇴를 커밋한 뒤 Gateway를 거쳐 `DELETE /api/internal/pr
 정리 후 해당 UUID의 프로필은 본인·내부 조회, 수정, 팔로우 대상에서 `404`로 처리하고 팔로워·팔로잉 목록과 수에서 제외한다.
 닉네임은 해제되어 다른 계정이 사용할 수 있다. 같은 UUID의 초기 프로필 생성은 `204`로 응답하지만 프로필을 되살리지 않는다.
 재가입 계정은 새 UUID를 사용하므로 영향을 받지 않는다.
+
+## 회원 상태 조회 (#34)
+
+Moderation은 사용자 신고를 접수하기 전에 Gateway를 거치지 않고 `GET /api/internal/members/{accountId}/status`를 직접 호출한다.
+신고 접수 API, 멱등 처리, 신고 오류 응답은 Moderation이 소유한다.
+
+- `200`: `{"code":200,"data":{"status":"ACTIVE"}}`. `status`는 `ACTIVE`(활동 중), `WITHDRAWN`(탈퇴 표식 있음), `SUSPENDED`(정지) 중 하나다.
+- `SUSPENDED`는 계약으로만 정의한다. Member가 정지 상태를 받는 동기화가 생기기 전까지 반환하지 않는다.
+- `404 MEMBER_NOT_FOUND`: 프로필과 탈퇴 표식이 모두 없다. 프로필을 만들지 않고 탈퇴한 계정은 `WITHDRAWN`이다.
+- `400`: UUID 형식 오류, `401`·`403`: 내부 토큰 또는 `member-status:read` 권한 오류, `503`: 저장소 장애다.
+- 조회만 하며 저장 상태를 바꾸지 않는다. Moderation은 `200` 외의 응답·시간 초과를 접수 실패로 처리한다.
 
 ## 팔로워·팔로잉 조회 (#7)
 
@@ -223,19 +235,22 @@ Member는 프로필·팔로우 상태가 바뀌면 Kafka 이벤트를 발행한�
 
 ## 내부 JWT
 
-공통으로 HMAC 서명, `iss=gateway`, `aud`의 `member-service` 포함, 필수 `exp`와 만료 여부를 검증한다.
-공유 키는 Gateway와 동일하게 시크릿 문자열의 UTF-8 바이트로 변환한다. Base64 디코딩하지 않는다.
+공통으로 `X-Internal-Token` 헤더의 HMAC 서명, `aud`의 `member-service` 포함, 필수 `exp`와 만료 여부를 검증한다.
+공유 키(`INTERNAL_JWT_SECRET`)는 Gateway와 동일하게 시크릿 문자열의 UTF-8 바이트로 변환한다. Base64 디코딩하지 않는다.
 JJWT의 HMAC 키 길이에 따른 서명 알고리즘 선택과 호환되도록 검증한다.
 
-| 항목 | 사용자 토큰 | Auth 서비스 토큰 |
-| --- | --- | --- |
-| `sub` | 표준 UUID 형식의 계정 식별자 | `auth-service` |
-| `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 |
-| 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 |
-| `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 |
-| 접근 | `GET`, `PATCH /api/members/me`, 팔로우 `POST`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회, `profiles:withdraw`는 탈퇴 정리 |
+| 항목 | 사용자 토큰 | Auth 서비스 토큰 | Moderation 서비스 토큰 |
+| --- | --- | --- | --- |
+| `iss` | `gateway` | `gateway` | `moderation-service` |
+| `sub` | 표준 UUID 형식의 계정 식별자 | `auth-service` | `moderation-service` |
+| `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 | 필수, 미래 시각 불가 |
+| 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 | `exp - iat`가 0초 초과 60초 이하 |
+| `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 | `member-status:read` |
+| 접근 | `GET`, `PATCH /api/members/me`, 팔로우 `POST`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회, `profiles:withdraw`는 탈퇴 정리 | 회원 상태 조회 |
 
 Gateway는 Auth 전용 서비스 자격을 검증한 뒤 서비스 토큰을 발급해야 한다.
+Moderation은 Gateway를 거치지 않고 자기 신원으로만 토큰을 서명한다. `iss=moderation-service`이면 `sub`도 `moderation-service`여야 하며, 사용자·Auth 토큰은 받지 않는다.
+scope는 발급 서비스에 묶인다. Auth 토큰에 `member-status:read`가 있거나 Moderation 토큰에 Auth용 scope가 있어도 거부한다.
 서비스 토큰의 `sub`는 수정 대상 계정이 아니며, 생성할 UUID는 URL 경로에서 받는다.
 사용자·서비스 토큰으로 서로의 API를 호출할 수 없다. 내부 토큰 헤더가 여러 개여도 거부한다.
 Gateway의 서비스 자격 검증·토큰 발급은 Gateway #25, Auth의 호출 전환은 Auth #40의 구현 범위다.
@@ -263,6 +278,7 @@ Auth와 같은 `code`, `errorCode`, `message` 형식을 사용하며 필드 검�
 | `401` | `UNAUTHORIZED` | 요청 인증 정보가 없거나 유효하지 않습니다. 인증 정보를 확인한 뒤 다시 요청해 주세요. |
 | `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. |
 | `404` | `PROFILE_NOT_FOUND` | 프로필을 찾을 수 없습니다. |
+| `404` | `MEMBER_NOT_FOUND` | 회원 상태 조회에서 프로필과 탈퇴 표식이 모두 없다. 팔로우에서는 본인 또는 대상의 프로필이 없다. |
 | `409` | `NICKNAME_ALREADY_EXISTS` | 이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요. |
 | `503` | `SERVICE_UNAVAILABLE` | 일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요. |
 | `500` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 서버 오류이며 잠시 후 재시도를 안내한다. |
