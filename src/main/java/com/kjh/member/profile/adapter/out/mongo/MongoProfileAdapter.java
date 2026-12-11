@@ -35,8 +35,8 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        MongoIndexStartup.ensure("uk_profile_nickname", () -> mongo.indexOps(ProfileDocument.class).createIndex(
-                new Index().on("nicknameKey", Sort.Direction.ASC).unique().named("uk_profile_nickname")));
+        MongoIndexStartup.ensure(mongo.indexOps(ProfileDocument.class),
+                new Index().on("nicknameKey", Sort.Direction.ASC).unique().named("uk_profile_nickname"));
     }
 
     @Override
