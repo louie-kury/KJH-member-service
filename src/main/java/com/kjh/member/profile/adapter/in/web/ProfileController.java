@@ -92,8 +92,9 @@ public final class ProfileController {
 
     @GetMapping("/api/internal/members/{accountId}/status")
     @MemberStatusDocumentation
-    public SuccessResponse status(@PathVariable UUID accountId) {
-        return new SuccessResponse(200, Map.of("status", statuses.status(accountId).name()));
+    public SuccessResponse status(@PathVariable String accountId) {
+        return new SuccessResponse(200,
+                Map.of("status", statuses.status(ProfileWebMapper.accountId(accountId)).name()));
     }
 
     @GetMapping("/api/internal/nicknames/availability")

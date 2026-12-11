@@ -34,6 +34,7 @@ import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -246,8 +247,11 @@ class ProfileApiTest {
         mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404)).andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
         mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isServiceUnavailable());
-        String invalid = "/api/internal/members/not-a-uuid/status";
-        mvc.perform(moderation(get(invalid), invalid, "member-status:read")).andExpect(status().isBadRequest());
+        for (String invalid : List.of("/api/internal/members/not-a-uuid/status", "/api/internal/members/1-1-1-1-1/status")) {
+            mvc.perform(moderation(get(invalid), invalid, "member-status:read")).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+        }
+        verify(statuses, times(4)).status(any());
     }
 
     @Test
