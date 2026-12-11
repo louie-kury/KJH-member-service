@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,9 +18,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.mockito.ArgumentCaptor;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
@@ -93,6 +97,32 @@ class KafkaOutboxRelayTest {
                 && stuck.stream().allMatch(event -> excluded.contains(event.aggregateUuid()))));
         verify(outbox).markPublished(eq(later.eventId()), any());
         verify(outbox, never()).markPublished(eq(stuck.get(0).eventId()), any());
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void busyAggregateUsesItsQuotaAndLetsOthersPublish() {
+        UUID busy = UUID.randomUUID();
+        OutboxEvent other = event("member.profile.updated", UUID.randomUUID());
+        AtomicBoolean otherPending = new AtomicBoolean(true);
+        // The busy aggregate always has a fresh page of new events until it is skipped.
+        when(outbox.findUnpublished(eq(100), any())).thenAnswer(invocation -> {
+            Set<UUID> skipped = invocation.getArgument(1);
+            if (!skipped.contains(busy)) {
+                List<OutboxEvent> page = new ArrayList<>();
+                for (int i = 0; i < 100; i++) {
+                    page.add(event("member.profile.updated", busy));
+                }
+                return page;
+            }
+            return otherPending.getAndSet(false) ? List.of(other) : List.of();
+        });
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+
+        verify(kafka, times(100)).send(anyString(), eq(busy.toString()), anyString());
+        verify(outbox).markPublished(eq(other.eventId()), any());
     }
 
     private static OutboxEvent event(String eventType, UUID aggregateUuid) {

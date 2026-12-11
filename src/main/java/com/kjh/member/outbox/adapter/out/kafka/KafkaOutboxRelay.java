@@ -3,6 +3,7 @@ package com.kjh.member.outbox.adapter.out.kafka;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,6 +26,7 @@ public class KafkaOutboxRelay {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(KafkaOutboxRelay.class);
     private static final int BATCH_SIZE = 100;
+    private static final int PER_AGGREGATE_QUOTA = 100;
     private static final long SEND_TIMEOUT_SECONDS = 15;
 
     private final OutboxStorePort outbox;
@@ -39,13 +41,15 @@ public class KafkaOutboxRelay {
 
     @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.SECONDS)
     public void relay() {
-        // Failed aggregates are skipped in later pages, so a stuck batch never hides other aggregates' events.
-        // Every read event is either published or blocks its aggregate, so each page shrinks the backlog.
-        Set<UUID> blocked = new HashSet<>();
+        // Aggregates that failed or used their per-run quota are skipped in later pages, so neither a stuck batch nor
+        // a busy aggregate hides other aggregates' events; the skipped ones continue in commit order next run.
+        // Every read event is published or skips its aggregate, and each aggregate sends at most its quota per run.
+        Set<UUID> skipped = new HashSet<>();
+        Map<UUID, Integer> sent = new HashMap<>();
         while (true) {
             List<OutboxEvent> events;
             try {
-                events = outbox.findUnpublished(BATCH_SIZE, blocked);
+                events = outbox.findUnpublished(BATCH_SIZE, skipped);
             } catch (RuntimeException exception) {
                 LOGGER.warn("Outbox read failed ({})", exception.getClass().getSimpleName());
                 return;
@@ -54,19 +58,22 @@ public class KafkaOutboxRelay {
                 return;
             }
             for (OutboxEvent event : events) {
-                if (blocked.contains(event.aggregateUuid())) {
+                if (skipped.contains(event.aggregateUuid())) {
                     continue;
                 }
                 try {
                     kafka.send(event.topic(), event.aggregateUuid().toString(), envelope(event))
                             .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     outbox.markPublished(event.eventId(), Instant.now());
+                    if (sent.merge(event.aggregateUuid(), 1, Integer::sum) >= PER_AGGREGATE_QUOTA) {
+                        skipped.add(event.aggregateUuid());
+                    }
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     return;
                 } catch (ExecutionException | TimeoutException | RuntimeException exception) {
                     // Later events of the same aggregate wait so the key's partition keeps the commit order.
-                    blocked.add(event.aggregateUuid());
+                    skipped.add(event.aggregateUuid());
                     LOGGER.warn("Outbox event {} was not published ({})", event.eventId(),
                             exception.getClass().getSimpleName());
                 }
