@@ -1,0 +1,82 @@
+package com.kjh.member.outbox.adapter.out.kafka;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.kjh.member.outbox.application.domain.model.OutboxEvent;
+import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class KafkaOutboxRelayTest {
+
+    private static final Instant OCCURRED_AT = Instant.parse("2026-12-10T04:40:19.529Z");
+    private final OutboxStorePort outbox = mock(OutboxStorePort.class);
+    @SuppressWarnings("unchecked")
+    private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final KafkaOutboxRelay relay = new KafkaOutboxRelay(outbox, kafka, json);
+
+    @Test
+    void publishesEnvelopeKeyedByAggregateAndMarksItPublished() {
+        UUID accountId = UUID.randomUUID();
+        OutboxEvent event = event("member.profile.updated", accountId);
+        when(outbox.findUnpublished(100)).thenReturn(List.of(event));
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+
+        ArgumentCaptor<String> value = ArgumentCaptor.forClass(String.class);
+        verify(kafka).send(eq("member.profile.v1"), eq(accountId.toString()), value.capture());
+        JsonNode envelope = json.readTree(value.getValue());
+        assertEquals(event.eventId().toString(), envelope.get("eventId").asString());
+        assertEquals("member.profile.updated", envelope.get("eventType").asString());
+        assertEquals(accountId.toString(), envelope.get("aggregateUuid").asString());
+        assertEquals("2026-12-10T04:40:19.529Z", envelope.get("occurredAt").asString());
+        assertEquals("철수", envelope.get("payload").get("nickname").asString());
+        verify(outbox).markPublished(eq(event.eventId()), any());
+    }
+
+    @Test
+    void failedEventHoldsBackLaterEventsOfTheSameAggregateOnly() {
+        UUID blocked = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        OutboxEvent first = event("member.follow.followed", blocked);
+        OutboxEvent second = event("member.follow.unfollowed", blocked);
+        OutboxEvent unrelated = event("member.follow.followed", other);
+        when(outbox.findUnpublished(100)).thenReturn(List.of(first, second, unrelated));
+        when(kafka.send(anyString(), eq(blocked.toString()), anyString()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
+        when(kafka.send(anyString(), eq(other.toString()), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+
+        verify(kafka).send(anyString(), eq(blocked.toString()), anyString());
+        verify(outbox, never()).markPublished(eq(first.eventId()), any());
+        verify(outbox, never()).markPublished(eq(second.eventId()), any());
+        verify(outbox).markPublished(eq(unrelated.eventId()), any());
+    }
+
+    private static OutboxEvent event(String eventType, UUID aggregateUuid) {
+        return OutboxEvent.create(eventType, aggregateUuid, Map.of("nickname", "철수"), OCCURRED_AT);
+    }
+
+    private static CompletableFuture<SendResult<String, String>> acknowledged() {
+        return CompletableFuture.completedFuture(null);
+    }
+}
