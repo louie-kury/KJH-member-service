@@ -141,6 +141,15 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
   앞 페이지가 계속 실패하거나 한 회원의 이벤트가 계속 들어와도 다른 회원의 이벤트는 발행되며, 멈춘 회원은 다음 주기에 커밋 순서대로 이어서 발행한다.
 - 발행기는 인스턴스마다 실행된다. 다중 인스턴스에서는 같은 이벤트가 중복 발행될 수 있으며 소비자의 `eventId` 중복 제거에 맡긴다. 한 인스턴스만 발행하게 할지는 다중 인스턴스 운영을 정할 때 결정한다.
 - 프로듀서는 `acks=all`, `enable.idempotence=true`를 사용한다. 발행 완료 outbox는 `publishedAt` TTL 인덱스로 7일 뒤 삭제한다.
+- `member.profile.v1`은 `cleanup.policy=compact` 토픽으로 앱 시작 시 `KafkaTopicConfiguration`이 생성하고, 이미 있으면 설정을 맞춘다.
+  계정 UUID별 최신 이벤트를 기간 제한 없이 남기므로 늦게 구독한 소비자도 모든 `withdrawn`을 읽는다(탈퇴 뒤 같은 키의 이벤트는 없다).
+  `member.follow.v1`은 브로커 기본 보존 정책을 따른다.
+- 발행기는 토픽 설정이 확인될 때까지 매 주기 `KafkaAdmin.initialize()`를 다시 시도한다. 확인 전에는 `member.profile.v1` 이벤트와 같은 회원의 뒤 이벤트를 outbox에 남기고
+  다른 회원의 이벤트는 발행한다. 첫 전송이 토픽을 브로커 기본 `delete` 정책으로 자동 생성해 탈퇴 기록이 만료되는 것을 막기 위해서다.
+  기동 후 `KafkaAdmin.initialize()`는 실패하면 예외를 던지므로 발행기가 이를 미확인 상태로 처리하고 발행을 이어간다.
+  토픽 설정 권한이 없으면 프로필 이벤트는 발행되지 않고 매 주기 `Kafka topic configuration is not confirmed` 경고 로그가 남는다.
+- 다중 인스턴스로 늘리기 전에 발행기가 한 곳에서만 실행되도록 보장해야 한다. 발행기가 겹치면 늦게 재전송된 `member.profile.updated`가
+  같은 키의 `withdrawn`보다 뒤에 기록될 수 있고, 압축 후 탈퇴 기록이 사라져 `eventId` 중복 제거로도 복구할 수 없다.
 - MongoDB 다중 문서 트랜잭션은 레플리카셋이 필요하다. 로컬 Compose는 단일 노드 레플리카셋 `rs0`으로 실행한다.
   운영 MongoDB 전환은 별도 작업이며, 전환 전에는 이 기능을 운영에 배포하지 않는다.
 

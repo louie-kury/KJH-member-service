@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -31,16 +32,30 @@ public class KafkaOutboxRelay {
 
     private final OutboxStorePort outbox;
     private final KafkaTemplate<String, String> kafka;
+    private final KafkaAdmin admin;
     private final ObjectMapper json;
+    private boolean topicsConfigured;
 
-    public KafkaOutboxRelay(OutboxStorePort outbox, KafkaTemplate<String, String> kafka, ObjectMapper json) {
+    public KafkaOutboxRelay(OutboxStorePort outbox, KafkaTemplate<String, String> kafka, KafkaAdmin admin,
+            ObjectMapper json) {
         this.outbox = outbox;
         this.kafka = kafka;
+        this.admin = admin;
         this.json = json;
     }
 
     @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.SECONDS)
     public void relay() {
+        // Until the compacted profile topic is confirmed, profile events wait in the outbox: the first send would
+        // otherwise auto-create the topic with the broker's delete policy and withdrawals could expire.
+        if (!topicsConfigured) {
+            try {
+                topicsConfigured = admin.initialize();
+            } catch (RuntimeException exception) {
+                // After startup KafkaAdmin throws instead of returning false; other topics still publish.
+                LOGGER.warn("Kafka topic configuration is not confirmed ({})", exception.getClass().getSimpleName());
+            }
+        }
         // Aggregates that failed or used their per-run quota are skipped in later pages, so neither a stuck batch nor
         // a busy aggregate hides other aggregates' events; the skipped ones continue in commit order next run.
         // Every read event is published or skips its aggregate, and each aggregate sends at most its quota per run.
@@ -59,6 +74,10 @@ public class KafkaOutboxRelay {
             }
             for (OutboxEvent event : events) {
                 if (skipped.contains(event.aggregateUuid())) {
+                    continue;
+                }
+                if (!topicsConfigured && event.topic().equals(KafkaTopicConfiguration.PROFILE_TOPIC)) {
+                    skipped.add(event.aggregateUuid());
                     continue;
                 }
                 try {
