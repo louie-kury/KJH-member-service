@@ -1,0 +1,42 @@
+name: 개발 PC 배포
+on:
+  workflow_call:
+    inputs:
+      image_digest:
+        required: true
+        type: string
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-dev-member-service
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref_name == 'dev' || github.ref_name == 'develop'
+    runs-on: [self-hosted, Windows]
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: 서비스 배포
+        shell: powershell
+        env:
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/member', secrets.DOCKER_USERNAME) }}${{ inputs.image_digest && format('@{0}', inputs.image_digest) || format(':sha-{0}', github.sha) }}
+          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
+          DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'pawintalk-network' }}
+          AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR || 'C:/ProgramData/KJH/Auth/keys' }}
+          INTERNAL_JWT_SECRET: ${{ secrets.INTERNAL_JWT_SECRET }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE || secrets.SPRING_PROFILES_ACTIVE }}
+          MEMBER_MONGODB_URI: ${{ vars.MEMBER_MONGODB_URI || secrets.MEMBER_MONGODB_URI }}
+          EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: ${{ vars.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE || secrets.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE }}
+          KAFKA_BOOTSTRAP_SERVERS: ${{ vars.KAFKA_BOOTSTRAP_SERVERS || secrets.KAFKA_BOOTSTRAP_SERVERS }}
+          MEMBER_OUTBOX_RELAY_ENABLED: 'false'
+          EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          docker compose -f deploy/service.yml up -d --no-deps --pull always --wait member-service
+          if ($LASTEXITCODE -ne 0) { throw '배포에 실패했습니다.' }

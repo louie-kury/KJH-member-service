@@ -1,0 +1,86 @@
+name: 운영 EC2 배포
+on:
+  workflow_call:
+    inputs:
+      image_digest:
+        required: true
+        type: string
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-prod-member-service
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+      - name: 운영 서버에 배포
+        shell: bash
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/member', secrets.DOCKER_USERNAME) }}${{ inputs.image_digest && format('@{0}', inputs.image_digest) || format(':sha-{0}', github.sha) }}
+          COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
+          DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'pawintalk-network' }}
+          AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR }}
+          INTERNAL_JWT_SECRET: ${{ secrets.INTERNAL_JWT_SECRET || vars.MEMBER_INTERNAL_TOKEN_SECRET || secrets.MEMBER_INTERNAL_TOKEN_SECRET || secrets.INTERNAL_AUTH_SECRET }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE || secrets.SPRING_PROFILES_ACTIVE }}
+          MEMBER_MONGODB_URI: ${{ vars.MEMBER_MONGODB_URI || secrets.MEMBER_MONGODB_URI }}
+          EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: ${{ vars.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE || secrets.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE }}
+          KAFKA_BOOTSTRAP_SERVERS: ${{ vars.KAFKA_BOOTSTRAP_SERVERS || secrets.KAFKA_BOOTSTRAP_SERVERS }}
+          MEMBER_OUTBOX_RELAY_ENABLED: 'true'
+          EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
+        run: |
+          set -euo pipefail
+          : "${EC2_HOST:?}" "${KNOWN_HOSTS:?}"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh_base=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy)
+          work=$(mktemp -d)
+          remote=''
+          cleanup() {
+            status=$?
+            if [[ -n "$remote" ]]; then
+              "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "rm -rf -- $(printf '%q' "$remote")" || {
+                echo '원격 임시 파일 정리에 실패했습니다.' >&2
+                status=1
+              }
+            fi
+            rm -rf "$work"
+            exit "$status"
+          }
+          trap cleanup EXIT
+          umask 077
+          : > "$work/actions.env"
+          names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK AUTH_KEYS_DIR $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
+          for name in $names; do
+            value="${!name-}"
+            if [[ -n "$value" ]]; then
+              # Compose가 비밀값을 변수나 이스케이프 문자로 재해석하지 않도록 보존한다.
+              value="${value//\\/\\\\}"
+              value="${value//\"/\\\"}"
+              value="${value//\$/\\\$}"
+              value="${value//$'\n'/\\n}"
+              value="${value//$'\r'/\\r}"
+              value="${value//$'\t'/\\t}"
+              printf '%s="%s"\n' "$name" "$value" >> "$work/actions.env"
+            fi
+          done
+          remote=$("${ssh_base[@]}" "$EC2_USER@$EC2_HOST" mktemp -d)
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy \
+            deploy/service.yml "$work/actions.env" "$EC2_USER@$EC2_HOST:$remote/"
+          "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "member-service")" <<'REMOTE'
+          set -euo pipefail
+          remote=$1
+          trap 'rm -rf -- "$remote"' EXIT
+          service=$2
+          docker compose --env-file "$remote/actions.env" -f "$remote/service.yml" up -d --no-deps --pull always --wait "$service"
+          REMOTE

@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: member-service
+  mongodb:
+    uri: ${MEMBER_MONGODB_URI:}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    admin:
+      # Applies the declared topic configs (member.profile.v1 compaction) to topics that already exist.
+      modify-topic-configs: true
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        # Fail a send within seconds while Kafka is down; the outbox keeps the event for the next relay run.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+
+server:
+  port: 8080
+
+springdoc:
+  api-docs:
+    path: /api/docs
+
+eureka:
+  client:
+    enabled: true
+    register-with-eureka: true
+    fetch-registry: false
+    service-url:
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE}
+  instance:
+    instance-id: ${spring.cloud.client.hostname}:${spring.application.name}
+    hostname: ${EUREKA_INSTANCE_HOSTNAME}
+
+member:
+  outbox:
+    relay:
+      enabled: ${MEMBER_OUTBOX_RELAY_ENABLED:false}
+  security:
+    internal-token-secret: ${INTERNAL_JWT_SECRET:}

@@ -1,0 +1,300 @@
+package com.kjh.member.profile.adapter.in.web;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
+import com.kjh.member.profile.application.domain.model.MemberStatus;
+import com.kjh.member.profile.application.domain.model.Nickname;
+import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileChanges;
+import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
+import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
+import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
+import com.kjh.member.security.InternalTokenFilter;
+import com.kjh.member.security.InternalTokenVerifier;
+import com.kjh.member.withdrawal.application.port.in.WithdrawMemberUseCase;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
+
+class ProfileApiTest {
+
+    private static final String SECRET = "member-test-secret-for-hmac-32-bytes";
+    private static final String ME = "/api/members/me";
+    private final UUID accountId = UUID.randomUUID();
+    private final ManageProfileUseCase profiles = mock(ManageProfileUseCase.class);
+    private final CheckNicknameAvailabilityUseCase nicknames = mock(CheckNicknameAvailabilityUseCase.class);
+    private final WithdrawMemberUseCase withdrawals = mock(WithdrawMemberUseCase.class);
+    private final ReadMemberStatusUseCase statuses = mock(ReadMemberStatusUseCase.class);
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.standaloneSetup(new ProfileController(profiles, nicknames, withdrawals, statuses))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
+                .build();
+    }
+
+    @Test
+    void getsProfileForVerifiedSubjectIgnoringClientIdentity() throws Exception {
+        when(profiles.get(accountId)).thenReturn(new Profile(accountId, "초코보호자", null, null));
+        mvc.perform(user(get(ME), ME).header("X-Account-Id", UUID.randomUUID()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.accountId").value(accountId.toString()))
+                .andExpect(jsonPath("$.data.nickname").value("초코보호자"));
+        verify(profiles).get(accountId);
+    }
+
+    @Test
+    void distinguishesOmittedFieldsAndExplicitNull() throws Exception {
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, null));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":null}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.nickname").value("Hello"));
+        verify(profiles).update(accountId, new ProfileChanges(null, true, null, false));
+    }
+
+    @Test
+    void acceptsIndividualNicknameAndImageReset() throws Exception {
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, null));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isOk());
+        verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"profileImageUrl\":null}"))
+                .andExpect(status().isOk());
+        verify(profiles).update(accountId, new ProfileChanges(null, false, null, true));
+    }
+
+    @Test
+    void rejectsInvalidPatchBeforeExecutingUseCase() throws Exception {
+        String[] invalid = {"{}", "{\"nickname\":null}", "{\"nickname\":\"!\",\"statusMessage\":\"hello\"}",
+                "{\"statusMessage\":7}", "{\"statusMessage\":\"" + "가".repeat(101) + "\"}",
+                "{\"profileImageUrl\":\"https://example.com/a.png\"}", "{\"accountId\":\"other\"}", "[]", "null", "{"};
+        for (String body : invalid) {
+            mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
+    void explainsUnsupportedImageUpdatesAndEmptyPatchesWithoutChangingData() throws Exception {
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profileImageUrl\":\"https://example.com/image.png\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.details[0].field").value("profileImageUrl"))
+                .andExpect(jsonPath("$.details[0].message").value(
+                        "이미지는 null로만 삭제할 수 있습니다."));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("EMPTY_PATCH"))
+                .andExpect(jsonPath("$.message").value("수정할 항목을 한 개 이상 입력해 주세요."));
+        verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
+    void acceptsOneHundredUnicodeCodePointsAndEmptyStatus() throws Exception {
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", "", null));
+        for (String message : new String[] {"", "😀".repeat(100)}) {
+            mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"statusMessage\":\"" + message + "\"}"))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void createsProfileAndReturnsNoContentForRetry() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        when(profiles.create(accountId, new Nickname("Hello"))).thenReturn(true, false);
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.accountId").value(accountId.toString()));
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        mvc.perform(service(put(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void reportsProfileDataWithoutReturningIt() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        when(profiles.get(accountId)).thenReturn(new Profile(accountId, "Hello", null, null));
+        mvc.perform(service(get(path), path, "profiles:create"))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        when(profiles.get(accountId)).thenThrow(new ProfileException(ProfileException.Reason.PROFILE_NOT_FOUND));
+        mvc.perform(service(get(path), path, "profiles:create")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void serviceCanCheckAvailabilityWithReadPermissionOnly() throws Exception {
+        String path = "/api/internal/nicknames/availability";
+        when(nicknames.isAvailable(new Nickname("Hello"))).thenReturn(false);
+        mvc.perform(service(get(path), path, "nicknames:read").param("nickname", "Hello"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.available").value(false));
+        mvc.perform(service(get(path), path, "profiles:create").param("nickname", "Hello"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void deniesMissingDuplicateInvalidTokensAndCrossIdentityAccess() throws Exception {
+        mvc.perform(get(ME).servletPath(ME)).andExpect(status().isUnauthorized());
+        mvc.perform(user(get(ME), ME).header("X-Internal-Token", "extra")).andExpect(status().isUnauthorized());
+        mvc.perform(get(ME).servletPath(ME).header("X-Internal-Token", "bad"))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+        String path = "/api/internal/profiles/" + accountId;
+        mvc.perform(user(post(path), path).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(service(post(path), path, "").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(service(get(ME), ME, "profiles:create")).andExpect(status().isForbidden());
+        verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
+    void authServiceWithWithdrawScopeCleansUpAndRetriesReturnNoContent() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        mvc.perform(service(delete(path), path, "profiles:withdraw")).andExpect(status().isNoContent());
+        mvc.perform(service(delete(path), path, "profiles:withdraw")).andExpect(status().isNoContent());
+        verify(withdrawals, times(2)).withdraw(accountId);
+
+        doThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE)).when(withdrawals).withdraw(accountId);
+        mvc.perform(service(delete(path), path, "profiles:withdraw")).andExpect(status().isServiceUnavailable());
+        String invalid = "/api/internal/profiles/not-a-uuid";
+        mvc.perform(service(delete(invalid), invalid, "profiles:withdraw")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void withdrawalRejectsMissingTokenUserTokenAndOtherScopes() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        mvc.perform(delete(path).servletPath(path)).andExpect(status().isUnauthorized());
+        mvc.perform(user(delete(path), path)).andExpect(status().isForbidden());
+        mvc.perform(service(delete(path), path, "profiles:create")).andExpect(status().isForbidden());
+        mvc.perform(service(delete(path), path, "nicknames:read")).andExpect(status().isForbidden());
+        mvc.perform(service(post(path), path, "profiles:withdraw").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(profiles, nicknames, withdrawals);
+    }
+
+    @Test
+    void matrixParametersCannotBypassInternalApiAuthentication() throws Exception {
+        for (String path : new String[] {"/api;v=1/internal/profiles/" + accountId,
+                "/api/internal;v=1/profiles/" + accountId}) {
+            mvc.perform(post(path).servletPath(path).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"Hello\"}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(user(post(path), path).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"Hello\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
+    void mapsMissingProfileConflictAndStorageFailureToAuthErrorShape() throws Exception {
+        when(profiles.get(accountId)).thenThrow(new ProfileException(ProfileException.Reason.PROFILE_NOT_FOUND),
+                new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
+        mvc.perform(user(get(ME), ME)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404)).andExpect(jsonPath("$.errorCode").value("PROFILE_NOT_FOUND"));
+        when(profiles.update(eq(accountId), any()))
+                .thenThrow(new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("NICKNAME_ALREADY_EXISTS"));
+        mvc.perform(user(get(ME), ME)).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void moderationReadsMemberStatusAndMissingMemberIsNotFound() throws Exception {
+        String path = "/api/internal/members/" + accountId + "/status";
+        when(statuses.status(accountId)).thenReturn(MemberStatus.ACTIVE, MemberStatus.WITHDRAWN)
+                .thenThrow(new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND),
+                        new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
+        mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200)).andExpect(jsonPath("$.data.status").value("ACTIVE"));
+        mvc.perform(moderation(get(path), path, "member-status:read"))
+                .andExpect(jsonPath("$.data.status").value("WITHDRAWN"));
+        mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404)).andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
+        mvc.perform(moderation(get(path), path, "member-status:read")).andExpect(status().isServiceUnavailable());
+        for (String invalid : List.of("/api/internal/members/not-a-uuid/status", "/api/internal/members/1-1-1-1-1/status")) {
+            mvc.perform(moderation(get(invalid), invalid, "member-status:read")).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
+        }
+        verify(statuses, times(4)).status(any());
+    }
+
+    @Test
+    void memberStatusRequiresModerationServiceWithReadScope() throws Exception {
+        String path = "/api/internal/members/" + accountId + "/status";
+        mvc.perform(get(path).servletPath(path)).andExpect(status().isUnauthorized());
+        mvc.perform(user(get(path), path)).andExpect(status().isForbidden());
+        mvc.perform(moderation(get(path), path, "profiles:create")).andExpect(status().isForbidden());
+        // Auth service tokens cannot read status even with the scope, and Gateway cannot sign as Moderation.
+        mvc.perform(service(get(path), path, "member-status:read")).andExpect(status().isForbidden());
+        mvc.perform(get(path).servletPath(path).header("X-Internal-Token",
+                token("gateway", "moderation-service", "member-status:read"))).andExpect(status().isUnauthorized());
+        // A Moderation token must not reach Auth-only or user APIs.
+        String profile = "/api/internal/profiles/" + accountId;
+        mvc.perform(moderation(delete(profile), profile, "profiles:withdraw")).andExpect(status().isForbidden());
+        mvc.perform(moderation(get(ME), ME, "member-status:read")).andExpect(status().isForbidden());
+        verifyNoInteractions(profiles, nicknames, withdrawals, statuses);
+    }
+
+    private MockHttpServletRequestBuilder user(MockHttpServletRequestBuilder request, String path) {
+        return request.servletPath(path).header("X-Internal-Token", token(accountId.toString(), null));
+    }
+
+    private MockHttpServletRequestBuilder service(MockHttpServletRequestBuilder request, String path, String scope) {
+        return request.servletPath(path).header("X-Internal-Token", token("auth-service", scope));
+    }
+
+    private MockHttpServletRequestBuilder moderation(MockHttpServletRequestBuilder request, String path, String scope) {
+        return request.servletPath(path)
+                .header("X-Internal-Token", token("moderation-service", "moderation-service", scope));
+    }
+
+    private static String token(String subject, String scope) {
+        return token("gateway", subject, scope);
+    }
+
+    private static String token(String issuer, String subject, String scope) {
+        Instant now = Instant.now();
+        var builder = Jwts.builder().issuer(issuer).audience().add("member-service").and()
+                .subject(subject).issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(60)));
+        if (scope != null) {
+            builder.claim("scope", scope);
+        }
+        return builder.signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+}
