@@ -49,7 +49,12 @@ public class KafkaOutboxRelay {
         // Until the compacted profile topic is confirmed, profile events wait in the outbox: the first send would
         // otherwise auto-create the topic with the broker's delete policy and withdrawals could expire.
         if (!topicsConfigured) {
-            topicsConfigured = admin.initialize();
+            try {
+                topicsConfigured = admin.initialize();
+            } catch (RuntimeException exception) {
+                // After startup KafkaAdmin throws instead of returning false; other topics still publish.
+                LOGGER.warn("Kafka topic configuration is not confirmed ({})", exception.getClass().getSimpleName());
+            }
         }
         // Aggregates that failed or used their per-run quota are skipped in later pages, so neither a stuck batch nor
         // a busy aggregate hides other aggregates' events; the skipped ones continue in commit order next run.

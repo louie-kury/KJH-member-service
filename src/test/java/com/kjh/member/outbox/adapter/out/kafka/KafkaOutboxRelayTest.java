@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -147,6 +148,32 @@ class KafkaOutboxRelayTest {
         verify(kafka, never()).send(anyString(), eq(withdrawn.toString()), anyString());
         verify(outbox, never()).markPublished(eq(profile.eventId()), any());
         verify(outbox).markPublished(eq(otherFollow.eventId()), any());
+    }
+
+    @Test
+    void failedTopicConfigurationAfterStartupHoldsProfileAggregateAndResumesInOrderNextRun() {
+        UUID withdrawn = UUID.randomUUID();
+        UUID follower = UUID.randomUUID();
+        OutboxEvent profile = event("member.profile.withdrawn", withdrawn);
+        OutboxEvent laterFollow = event("member.follow.unfollowed", withdrawn);
+        OutboxEvent otherFollow = event("member.follow.followed", follower);
+        when(admin.initialize()).thenThrow(new IllegalStateException("Could not configure topics")).thenReturn(true);
+        when(outbox.findUnpublished(eq(100), any())).thenReturn(List.of(profile, laterFollow, otherFollow), List.of(),
+                List.of(profile, laterFollow), List.of());
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+
+        verify(outbox).markPublished(eq(otherFollow.eventId()), any());
+        verify(kafka, never()).send(anyString(), eq(withdrawn.toString()), anyString());
+
+        relay.relay();
+
+        var order = inOrder(kafka);
+        order.verify(kafka).send(eq("member.profile.v1"), eq(withdrawn.toString()), anyString());
+        order.verify(kafka).send(eq("member.follow.v1"), eq(withdrawn.toString()), anyString());
+        verify(outbox).markPublished(eq(profile.eventId()), any());
+        verify(outbox).markPublished(eq(laterFollow.eventId()), any());
     }
 
     @Test
