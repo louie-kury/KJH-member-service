@@ -139,7 +139,7 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
 - 발행기 `KafkaOutboxRelay`는 1초 간격으로 미발행 이벤트를 `aggregateUuid`, `sequence` 순으로 100건씩 읽는다. 실패한 이벤트의 `aggregateUuid`는 그 주기에서 멈추고,
   한 주기에 회원당 최대 100건을 발행하고 한도에 도달한 회원도 그 주기에서 멈춘다. 다음 페이지는 멈춘 회원을 제외하고 읽어 미발행 이벤트가 없을 때까지 계속한다.
   앞 페이지가 계속 실패하거나 한 회원의 이벤트가 계속 들어와도 다른 회원의 이벤트는 발행되며, 멈춘 회원은 다음 주기에 커밋 순서대로 이어서 발행한다.
-- 발행기는 인스턴스마다 실행된다. 다중 인스턴스에서는 같은 이벤트가 중복 발행될 수 있으며 소비자의 `eventId` 중복 제거에 맡긴다. 한 인스턴스만 발행하게 할지는 다중 인스턴스 운영을 정할 때 결정한다.
+- 발행기는 `member.outbox.relay.enabled=true`인 인스턴스에서만 생성하며 기본값은 `false`다. 환경변수는 `MEMBER_OUTBOX_RELAY_ENABLED`다. 개발·운영이 DB를 공유하므로 배포 워크플로가 개발은 `false`, 운영은 `true`로 지정한다. 개발 인스턴스는 공유 outbox를 읽거나 완료 처리하지 않으며, 개발 요청으로 저장한 이벤트도 운영 발행기가 운영 Kafka로 보낸다. 운영 발행기 장애 시 이벤트는 공유 outbox에 남아 복구 후 발행된다.
 - 프로듀서는 `acks=all`, `enable.idempotence=true`를 사용한다. 발행 완료 outbox는 `publishedAt` TTL 인덱스로 7일 뒤 삭제한다.
 - `member.profile.v1`은 `cleanup.policy=compact` 토픽으로 앱 시작 시 `KafkaTopicConfiguration`이 생성하고, 이미 있으면 설정을 맞춘다.
   계정 UUID별 최신 이벤트를 기간 제한 없이 남기므로 늦게 구독한 소비자도 모든 `withdrawn`을 읽는다(탈퇴 뒤 같은 키의 이벤트는 없다).

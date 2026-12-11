@@ -28,9 +28,15 @@ docker compose --env-file .env -f deploy/service.yml up
 
 `.env` 는 커밋하지 않습니다. yml 에 `:-기본값` 이 있는 키는 `.env` 와 Actions 변수가 모두 없으면 그 기본값을 씁니다. `:?` 인 키는 값이 없으면 배포가 멈춥니다.
 
-`SPRING_PROFILES_ACTIVE`, `EUREKA_SERVER_URL`, `EUREKA_INSTANCE_PREFER_IP_ADDRESS`, `EUREKA_INSTANCE_HOSTNAME`, `MEMBER_KAFKA_BOOTSTRAP_SERVERS`(기본값 `kafka:9092`)는 Variables로 설정할 수 있습니다. 자격증명이 포함된 주소는 Secret으로 관리합니다. `MEMBER_MONGODB_URI`, `INTERNAL_JWT_SECRET`은 Secrets로 관리합니다. 개발 워크플로는 `secrets.INTERNAL_JWT_SECRET`을 컨테이너에 전달합니다.
+`SPRING_PROFILES_ACTIVE`, `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`, `EUREKA_INSTANCE_HOSTNAME`, `KAFKA_BOOTSTRAP_SERVERS`는 Variables로 설정할 수 있습니다. `SPRING_PROFILES_ACTIVE`, `KAFKA_BOOTSTRAP_SERVERS`는 필수이며, Eureka 주소와 등록 호스트 이름의 기본값은 각각 `http://eureka:8761/eureka/`, `member-service`입니다. `EUREKA_INSTANCE_PREFER_IP_ADDRESS`는 별도로 전달하지 않으며 기본값 `false`를 사용합니다.
+
+자격증명이 포함된 주소는 Secret으로 관리합니다. `MEMBER_MONGODB_URI`에는 계정·비밀번호·DB 이름을 포함한 전체 연결 URI를 저장하고, `INTERNAL_JWT_SECRET`도 Secret으로 관리합니다. 두 값은 배포 시 필수입니다. 개발 워크플로는 `secrets.INTERNAL_JWT_SECRET`을 컨테이너에 전달합니다. 개발·운영이 같은 DB를 사용하면 개발 환경의 수정·삭제도 운영 데이터에 반영됩니다.
 
 운영 워크플로는 새 Secret이 없으면 기존 `vars.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.INTERNAL_AUTH_SECRET` 순서로 선택해 `INTERNAL_JWT_SECRET`으로 전달합니다. 운영 Secret과 배포는 별도로 전환합니다.
+
+공유 DB의 outbox는 운영 인스턴스 한 곳에서만 발행합니다. 워크플로가 `MEMBER_OUTBOX_RELAY_ENABLED`를 개발에서는 `false`, 운영에서는 `true`로 고정해 전달하며, GitHub Variable을 추가할 필요는 없습니다. 앱과 Compose의 기본값은 `false`입니다. 비활성 인스턴스는 발행기 빈을 생성하지 않으므로 outbox 조회·전송·발행 완료 처리를 하지 않습니다. 개발 요청으로 저장한 이벤트도 운영 발행기가 운영 Kafka로 전송합니다. 운영 발행기가 중단되면 이벤트는 공유 outbox에 남았다가 운영 복구 후 발행됩니다. 운영 인스턴스를 늘릴 때도 같은 DB의 발행기는 한 곳에서만 켭니다.
+
+전환할 때는 기존 개발 발행기를 먼저 중지하거나 새 이미지로 개발 배포를 완료해 비활성화한 뒤 운영을 배포합니다. 이전 이미지의 개발 앱은 새 환경변수를 지원하지 않으므로 값만 추가해서는 발행을 막을 수 없습니다. 이미 다른 Kafka로 발행 완료 처리된 이벤트는 이 설정 변경으로 복구되지 않으므로 기존 데이터의 재처리 여부는 별도로 확인합니다.
 
 변수·Secret 변경 후에는 재배포해야 컨테이너에 반영됩니다. `.env`는 GitHub Actions에 자동 전달되지 않으며 `bootRun`도 자동으로 읽지 않습니다.
 

@@ -14,10 +14,15 @@ Base64 디코딩 없이 사용합니다. 설정이 없거나 짧으면 앱 기�
 ```powershell
 docker compose up -d --wait
 .\gradlew.bat build
+$env:MEMBER_MONGODB_URI = 'mongodb://127.0.0.1:27018/member_service'
+$env:KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
+$env:MEMBER_OUTBOX_RELAY_ENABLED = 'true'
+$env:EUREKA_CLIENT_SERVICEURL_DEFAULTZONE = 'http://localhost:8761/eureka/'
+$env:EUREKA_INSTANCE_HOSTNAME = 'localhost'
 .\gradlew.bat bootRun
 ```
 
-기본 HTTP 포트는 `8082`, 기본 MongoDB URI는 `mongodb://127.0.0.1:27018/member_service`입니다. 각각 `MEMBER_SERVER_PORT`, `MEMBER_MONGODB_URI` 환경 변수로 바꿀 수 있습니다.
+기본 HTTP 포트는 `8080`이며 `SERVER_PORT` 환경 변수로 바꿀 수 있습니다. MongoDB URI와 Kafka 주소는 `MEMBER_MONGODB_URI`, `KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 지정합니다. Eureka 주소는 `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`, 등록 호스트 이름은 `EUREKA_INSTANCE_HOSTNAME`으로 지정합니다. 다른 서비스의 주소 목록은 가져오지 않으며 Member 자체는 Eureka에 등록합니다.
 
 앱 로그에서 `Started MemberApplication`과 MongoDB 드라이버의 `Monitor thread successfully connected`를 확인합니다. MongoDB 자체 연결은 별도 터미널에서 아래 명령으로 확인할 수 있습니다.
 
@@ -32,15 +37,17 @@ docker compose exec mongo mongosh --quiet --eval 'db.adminCommand({ping:1})'
 Kafka 이벤트 Outbox(#33)는 MongoDB 트랜잭션을 사용하므로 MongoDB가 레플리카셋이어야 합니다. 로컬 Compose는 MongoDB를 단일 노드 레플리카셋 `rs0`으로 띄우고, 처음 기동할 때 헬스체크가 `rs.initiate()`를 실행합니다. 기존 볼륨의 데이터는 그대로 유지됩니다.
 레플리카셋 멤버 주소가 컨테이너 내부 주소(`127.0.0.1:27017`)이므로 로컬 URI에는 `replicaSet` 옵션을 붙이지 않습니다.
 
-Compose는 Kafka(`127.0.0.1:9092`)도 함께 띄웁니다. 주소는 `MEMBER_KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 바꿀 수 있습니다. Kafka가 멈춰도 API는 성공하며, 이벤트는 outbox에 남았다가 Kafka가 복구되면 발행됩니다.
+Compose는 Kafka(`127.0.0.1:9092`)도 함께 띄웁니다. 주소는 `KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 지정합니다. Kafka가 멈춰도 API는 성공하며, 이벤트는 outbox에 남았다가 Kafka가 복구되면 발행됩니다.
+
+outbox 발행기는 기본적으로 비활성화합니다. 위 로컬 실행 예시는 독립된 로컬 DB에만 연결한 상태에서 발행기를 켭니다. 공유 Atlas DB를 사용하는 개발 배포에서는 발행기를 끄고 운영 배포 한 곳에서만 켭니다. 개발 환경의 쓰기 작업도 공유 outbox에 저장되어 운영 Kafka로 발행됩니다. 공유 DB에 연결한 로컬 앱에서는 `MEMBER_OUTBOX_RELAY_ENABLED=true`를 설정하지 않습니다.
 
 ```powershell
 docker compose exec mongo mongosh --quiet --eval 'db.hello().setName'
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic member.profile.v1 --from-beginning --property print.key=true
 ```
 
-운영 MongoDB가 레플리카셋으로 전환되기 전에는 이 기능을 운영에 배포하지 않습니다. 단독 실행 MongoDB에서는 프로필 생성·수정·탈퇴와 팔로우가 `503`으로 실패합니다.
-운영 전환은 다음 순서로 진행합니다.
+단독 실행 MongoDB에서는 프로필 생성·수정·탈퇴와 팔로우가 `503`으로 실패합니다. Atlas를 사용하는 경우 클러스터의 트랜잭션 지원과 실제 앱 연결을 확인하며, 직접 `rs.initiate()`를 실행하지 않습니다.
+직접 운영하는 단독 실행 MongoDB를 사용한다면 운영 배포 전에 다음 순서로 전환합니다.
 
 1. 점검 시간을 정하고 MongoDB 데이터를 백업합니다.
 2. `mongod`에 `--replSet rs0`을 추가해 재시작합니다. 인증을 사용하면 `keyFile`도 지정합니다.
@@ -56,8 +63,8 @@ Gateway에서 `GET`, `PATCH /member-service/api/members/me`를 호출합니다.
 
 ## 내 PC Swagger
 
-앱 실행 후 `http://localhost:8082/swagger-ui/index.html`에서 API 문서를 확인합니다.
-OpenAPI JSON은 `http://localhost:8082/api/docs`, UI 설정은 `/api/docs/swagger-config`에서 제공합니다.
+앱 실행 후 `http://localhost:8080/swagger-ui/index.html`에서 API 문서를 확인합니다.
+OpenAPI JSON은 `http://localhost:8080/api/docs`, UI 설정은 `/api/docs/swagger-config`에서 제공합니다.
 포트를 변경했다면 URL에도 같은 포트를 사용합니다. 문서 조회에는 인증 토큰이 필요하지 않지만,
 앱 기동에는 기존 내부 토큰 시크릿과 MongoDB 연결이 필요합니다.
 
@@ -84,7 +91,7 @@ $env:MEMBER_EUREKA_HOSTNAME = '192.168.0.10'
 .\gradlew.bat bootRun
 ```
 
-`MEMBER_SERVER_PORT`의 실제 수신 포트가 등록됩니다. Gateway가 Docker나 다른 PC에서 실행된다면
+`SERVER_PORT`의 실제 수신 포트가 등록됩니다. Gateway가 Docker나 다른 PC에서 실행된다면
 Member 주소를 `localhost`로 등록하지 않습니다. 컨테이너 실행 시에는 같은 네트워크에서 해석 가능한
 Member 호스트와 컨테이너 수신 포트를 사용합니다. 배포 서버의 환경변수·네트워크·포트 공개는
 해당 배포 설정 담당자와 별도로 맞춥니다. Eureka 주소에 자격증명이 있다면 비밀값 관리 경로로 주입합니다.

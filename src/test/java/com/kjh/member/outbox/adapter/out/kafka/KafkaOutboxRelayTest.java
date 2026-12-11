@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
@@ -26,10 +27,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 class KafkaOutboxRelayTest {
@@ -44,6 +47,47 @@ class KafkaOutboxRelayTest {
 
     {
         when(admin.initialize()).thenReturn(true);
+    }
+
+    @Test
+    void relayIsNotCreatedUnlessExplicitlyEnabled() {
+        relayContext().run(context -> {
+            assertEquals(0, context.getBeanNamesForType(KafkaOutboxRelay.class).length);
+            verifyNoInteractions(outbox);
+            verify(kafka, never()).send(anyString(), anyString(), anyString());
+            verify(admin, never()).initialize();
+        });
+    }
+
+    @Test
+    void onlyEnabledInstancePublishesAndCompletesSharedOutboxEvents() {
+        UUID accountId = UUID.randomUUID();
+        OutboxEvent event = event("member.profile.updated", accountId);
+        when(outbox.findUnpublished(eq(100), any())).thenReturn(List.of(event), List.of());
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
+
+        relayContext().withPropertyValues("member.outbox.relay.enabled=false").run(development -> {
+            assertEquals(0, development.getBeanNamesForType(KafkaOutboxRelay.class).length);
+            verifyNoInteractions(outbox);
+            verify(kafka, never()).send(anyString(), anyString(), anyString());
+            verify(admin, never()).initialize();
+
+            relayContext().withPropertyValues("member.outbox.relay.enabled=true").run(production -> {
+                production.getBean(KafkaOutboxRelay.class).relay();
+
+                verify(kafka).send(eq("member.profile.v1"), eq(accountId.toString()), anyString());
+                verify(outbox).markPublished(eq(event.eventId()), any());
+            });
+        });
+    }
+
+    private ApplicationContextRunner relayContext() {
+        return new ApplicationContextRunner()
+                .withUserConfiguration(KafkaOutboxRelay.class)
+                .withBean(OutboxStorePort.class, () -> outbox)
+                .withBean(KafkaTemplate.class, () -> kafka)
+                .withBean(KafkaAdmin.class, () -> admin)
+                .withBean(ObjectMapper.class, () -> json);
     }
 
     @Test
