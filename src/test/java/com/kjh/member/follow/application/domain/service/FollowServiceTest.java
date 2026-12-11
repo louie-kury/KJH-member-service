@@ -88,6 +88,23 @@ class FollowServiceTest {
         assertFollowEvent("member.follow.unfollowed");
     }
 
+    @Test
+    void refollowAfterUnfollowRecordsEventWithNewEventId() {
+        existingProfiles();
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(true);
+        when(follows.delete(followerId, followingId)).thenReturn(true);
+        service.follow(followerId, followingId);
+        service.unfollow(followerId, followingId);
+        service.follow(followerId, followingId);
+        ArgumentCaptor<OutboxEvent> events = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outbox, times(3)).append(events.capture());
+        var followed = events.getAllValues().stream()
+                .filter(event -> event.eventType().equals("member.follow.followed")).toList();
+        assertEquals(2, followed.size());
+        assertNotEquals(followed.get(0).eventId(), followed.get(1).eventId());
+    }
+
     private void assertFollowEvent(String eventType) {
         ArgumentCaptor<OutboxEvent> event = ArgumentCaptor.forClass(OutboxEvent.class);
         verify(outbox).append(event.capture());
