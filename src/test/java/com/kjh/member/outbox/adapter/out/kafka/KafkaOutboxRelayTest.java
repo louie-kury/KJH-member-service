@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.ArgumentCaptor;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import tools.jackson.databind.JsonNode;
@@ -36,8 +37,13 @@ class KafkaOutboxRelayTest {
     private final OutboxStorePort outbox = mock(OutboxStorePort.class);
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+    private final KafkaAdmin admin = mock(KafkaAdmin.class);
     private final JsonMapper json = JsonMapper.builder().build();
-    private final KafkaOutboxRelay relay = new KafkaOutboxRelay(outbox, kafka, json);
+    private final KafkaOutboxRelay relay = new KafkaOutboxRelay(outbox, kafka, admin, json);
+
+    {
+        when(admin.initialize()).thenReturn(true);
+    }
 
     @Test
     void publishesEnvelopeKeyedByAggregateAndMarksItPublished() {
@@ -123,6 +129,43 @@ class KafkaOutboxRelayTest {
 
         verify(kafka, times(100)).send(anyString(), eq(busy.toString()), anyString());
         verify(outbox).markPublished(eq(other.eventId()), any());
+    }
+
+    @Test
+    void unconfiguredTopicsHoldProfileEventsAndTheirAggregateButPublishOthers() {
+        UUID withdrawn = UUID.randomUUID();
+        UUID follower = UUID.randomUUID();
+        OutboxEvent profile = event("member.profile.withdrawn", withdrawn);
+        OutboxEvent laterFollow = event("member.follow.unfollowed", withdrawn);
+        OutboxEvent otherFollow = event("member.follow.followed", follower);
+        when(admin.initialize()).thenReturn(false);
+        when(outbox.findUnpublished(eq(100), any())).thenReturn(List.of(profile, laterFollow, otherFollow), List.of());
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+
+        verify(kafka, never()).send(anyString(), eq(withdrawn.toString()), anyString());
+        verify(outbox, never()).markPublished(eq(profile.eventId()), any());
+        verify(outbox).markPublished(eq(otherFollow.eventId()), any());
+    }
+
+    @Test
+    void heldProfileEventIsPublishedOnceTopicsAreConfiguredWithoutRestart() {
+        UUID accountId = UUID.randomUUID();
+        OutboxEvent profile = event("member.profile.withdrawn", accountId);
+        when(admin.initialize()).thenReturn(false, true);
+        when(outbox.findUnpublished(eq(100), any()))
+                .thenReturn(List.of(profile), List.of(), List.of(profile), List.of());
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+        verify(kafka, never()).send(anyString(), anyString(), anyString());
+        relay.relay();
+        relay.relay();
+
+        verify(kafka).send(eq("member.profile.v1"), eq(accountId.toString()), anyString());
+        verify(outbox).markPublished(eq(profile.eventId()), any());
+        verify(admin, times(2)).initialize();
     }
 
     private static OutboxEvent event(String eventType, UUID aggregateUuid) {
