@@ -17,7 +17,8 @@ public interface FollowStorePort {
     // Removes the pair only while it is still pending under the same token. Confirmed relationships are preserved.
     void deletePending(UUID followerId, UUID followingId, UUID token);
 
-    // Returns false when the pair is already absent. Other relationships are preserved.
+    // Removes the pair, pending or confirmed; returns true only when a confirmed relationship was removed.
+    // Other relationships are preserved.
     boolean delete(UUID followerId, UUID followingId);
 
     // Reads descending createdAt/id order, with an opaque cursor for the next page.

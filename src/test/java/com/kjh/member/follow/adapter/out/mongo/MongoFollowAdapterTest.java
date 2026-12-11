@@ -37,7 +37,7 @@ class MongoFollowAdapterTest {
     @Test
     void reportsStorageFailureInsteadOfTreatingItAsAnAbsentRelationship() {
         var failure = new DataAccessResourceFailureException("test database unavailable");
-        when(mongo.remove(any(Query.class), eq(FollowDocument.class))).thenThrow(failure);
+        when(mongo.findAndRemove(any(Query.class), eq(FollowDocument.class))).thenThrow(failure);
         FollowException exception = assertThrows(FollowException.class,
                 () -> adapter.delete(UUID.randomUUID(), UUID.randomUUID()));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());

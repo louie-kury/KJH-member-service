@@ -27,6 +27,26 @@ docker compose exec mongo mongosh --quiet --eval 'db.adminCommand({ping:1})'
 
 종료하려면 앱을 `Ctrl+C`로 중단한 뒤 `docker compose down`을 실행합니다. MongoDB 데이터는 Compose 볼륨에 보관됩니다.
 
+### MongoDB 레플리카셋과 Kafka
+
+Kafka 이벤트 Outbox(#33)는 MongoDB 트랜잭션을 사용하므로 MongoDB가 레플리카셋이어야 합니다. 로컬 Compose는 MongoDB를 단일 노드 레플리카셋 `rs0`으로 띄우고, 처음 기동할 때 헬스체크가 `rs.initiate()`를 실행합니다. 기존 볼륨의 데이터는 그대로 유지됩니다.
+레플리카셋 멤버 주소가 컨테이너 내부 주소(`127.0.0.1:27017`)이므로 로컬 URI에는 `replicaSet` 옵션을 붙이지 않습니다.
+
+Compose는 Kafka(`127.0.0.1:9092`)도 함께 띄웁니다. 주소는 `MEMBER_KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 바꿀 수 있습니다. Kafka가 멈춰도 API는 성공하며, 이벤트는 outbox에 남았다가 Kafka가 복구되면 발행됩니다.
+
+```powershell
+docker compose exec mongo mongosh --quiet --eval 'db.hello().setName'
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic member.profile.v1 --from-beginning --property print.key=true
+```
+
+운영 MongoDB가 레플리카셋으로 전환되기 전에는 이 기능을 운영에 배포하지 않습니다. 단독 실행 MongoDB에서는 프로필 생성·수정·탈퇴와 팔로우가 `503`으로 실패합니다.
+운영 전환은 다음 순서로 진행합니다.
+
+1. 점검 시간을 정하고 MongoDB 데이터를 백업합니다.
+2. `mongod`에 `--replSet rs0`을 추가해 재시작합니다. 인증을 사용하면 `keyFile`도 지정합니다.
+3. 앱 컨테이너가 접근할 수 있는 호스트 이름으로 `rs.initiate()`를 한 번 실행합니다.
+4. `MEMBER_MONGODB_URI`에 `replicaSet=rs0`을 붙여 앱 연결을 확인한 뒤 이 기능을 배포합니다.
+
 ## 프로필 API
 
 Gateway에서 `GET`, `PATCH /member-service/api/members/me`를 호출합니다.

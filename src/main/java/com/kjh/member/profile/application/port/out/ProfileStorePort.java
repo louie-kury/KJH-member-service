@@ -25,5 +25,6 @@ public interface ProfileStorePort {
     boolean nicknameExists(Nickname nickname);
 
     // Idempotently keeps a tombstone without personal fields, even when no profile existed.
-    void withdraw(UUID accountId, Instant withdrawnAt);
+    // Returns true only for the first withdrawal; call it inside a transaction so concurrent calls cannot both see it.
+    boolean withdraw(UUID accountId, Instant withdrawnAt);
 }
