@@ -1,6 +1,10 @@
 name: 운영 EC2 배포
 on:
   workflow_call:
+    inputs:
+      image_digest:
+        required: true
+        type: string
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
           EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
           SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/member', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/member', secrets.DOCKER_USERNAME) }}${{ inputs.image_digest && format('@{0}', inputs.image_digest) || format(':sha-{0}', github.sha) }}
           COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
           DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'pawintalk-network' }}
           AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR }}
@@ -41,7 +45,19 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh_base=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i ~/.ssh/id_deploy)
           work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
+          remote=''
+          cleanup() {
+            status=$?
+            if [[ -n "$remote" ]]; then
+              "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "rm -rf -- $(printf '%q' "$remote")" || {
+                echo '원격 임시 파일 정리에 실패했습니다.' >&2
+                status=1
+              }
+            fi
+            rm -rf "$work"
+            exit "$status"
+          }
+          trap cleanup EXIT
           umask 077
           : > "$work/actions.env"
           names="DEPLOY_IMAGE COMPOSE_PROJECT_NAME DOCKER_NETWORK AUTH_KEYS_DIR $(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*' deploy/service.yml | sed 's/\${//' | sort -u)"
@@ -64,7 +80,7 @@ jobs:
           "${ssh_base[@]}" "$EC2_USER@$EC2_HOST" "bash -se -- $(printf '%q ' "$remote" "member-service")" <<'REMOTE'
           set -euo pipefail
           remote=$1
+          trap 'rm -rf -- "$remote"' EXIT
           service=$2
           docker compose --env-file "$remote/actions.env" -f "$remote/service.yml" up -d --no-deps --pull always --wait "$service"
-          rm -rf "$remote"
           REMOTE

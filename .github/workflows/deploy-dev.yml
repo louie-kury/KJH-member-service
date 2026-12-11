@@ -1,6 +1,10 @@
 name: 개발 PC 배포
 on:
   workflow_call:
+    inputs:
+      image_digest:
+        required: true
+        type: string
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
       - name: 서비스 배포
         shell: powershell
         env:
-          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/member', secrets.DOCKER_USERNAME) }}:${{ vars.IMAGE_TAG || 'latest' }}
+          DEPLOY_IMAGE: ${{ vars.IMAGE_REPOSITORY || format('{0}/member', secrets.DOCKER_USERNAME) }}${{ inputs.image_digest && format('@{0}', inputs.image_digest) || format(':sha-{0}', github.sha) }}
           COMPOSE_PROJECT_NAME: ${{ vars.COMPOSE_PROJECT_NAME || 'deploy-service' }}
           DOCKER_NETWORK: ${{ vars.DOCKER_NETWORK || 'pawintalk-network' }}
           AUTH_KEYS_DIR: ${{ vars.AUTH_KEYS_DIR || 'C:/ProgramData/KJH/Auth/keys' }}
