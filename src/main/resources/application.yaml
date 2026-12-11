@@ -5,6 +5,9 @@ spring:
     uri: ${MEMBER_MONGODB_URI:mongodb://127.0.0.1:27018/member_service}
   kafka:
     bootstrap-servers: ${MEMBER_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    admin:
+      # Applies the declared topic configs (member.profile.v1 compaction) to topics that already exist.
+      modify-topic-configs: true
     producer:
       acks: all
       properties:

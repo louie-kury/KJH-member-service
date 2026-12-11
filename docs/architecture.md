@@ -141,6 +141,9 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
   앞 페이지가 계속 실패하거나 한 회원의 이벤트가 계속 들어와도 다른 회원의 이벤트는 발행되며, 멈춘 회원은 다음 주기에 커밋 순서대로 이어서 발행한다.
 - 발행기는 인스턴스마다 실행된다. 다중 인스턴스에서는 같은 이벤트가 중복 발행될 수 있으며 소비자의 `eventId` 중복 제거에 맡긴다. 한 인스턴스만 발행하게 할지는 다중 인스턴스 운영을 정할 때 결정한다.
 - 프로듀서는 `acks=all`, `enable.idempotence=true`를 사용한다. 발행 완료 outbox는 `publishedAt` TTL 인덱스로 7일 뒤 삭제한다.
+- `member.profile.v1`은 `cleanup.policy=compact` 토픽으로 앱 시작 시 `KafkaTopicConfiguration`이 생성하고, 이미 있으면 설정을 맞춘다.
+  계정 UUID별 최신 이벤트를 기간 제한 없이 남기므로 늦게 구독한 소비자도 모든 `withdrawn`을 읽는다(탈퇴 뒤 같은 키의 이벤트는 없다).
+  `member.follow.v1`은 브로커 기본 보존 정책을 따른다. 시작 시 Kafka가 없으면 토픽은 첫 발행 때 기본 정책으로 자동 생성되고, 다음 시작 때 compact로 바뀐다.
 - MongoDB 다중 문서 트랜잭션은 레플리카셋이 필요하다. 로컬 Compose는 단일 노드 레플리카셋 `rs0`으로 실행한다.
   운영 MongoDB 전환은 별도 작업이며, 전환 전에는 이 기능을 운영에 배포하지 않는다.
 
