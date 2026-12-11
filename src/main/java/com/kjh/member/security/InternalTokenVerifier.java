@@ -34,7 +34,7 @@ public final class InternalTokenVerifier {
         }
         this.clock = clock;
         this.parser = Jwts.parser().verifyWith(Keys.hmacShaKeyFor(bytes))
-                .requireIssuer("gateway").requireAudience("member-service")
+                .requireAudience("member-service")
                 .clock(() -> Date.from(clock.instant())).build();
     }
 
@@ -43,8 +43,15 @@ public final class InternalTokenVerifier {
         if (claims.getExpiration() == null || !claims.getExpiration().toInstant().isAfter(clock.instant())) {
             throw new IllegalArgumentException("Expiration is required");
         }
+        String issuer = claims.getIssuer();
         String subject = claims.getSubject();
-        if ("auth-service".equals(subject)) {
+        // Gateway signs user and Auth service tokens; Moderation may only sign tokens for itself.
+        boolean authService = "gateway".equals(issuer) && "auth-service".equals(subject);
+        boolean moderationService = "moderation-service".equals(issuer) && "moderation-service".equals(subject);
+        if (!authService && !moderationService && !"gateway".equals(issuer)) {
+            throw new IllegalArgumentException("Untrusted issuer");
+        }
+        if (authService || moderationService) {
             Date issuedAt = claims.getIssuedAt();
             if (issuedAt == null || issuedAt.toInstant().isAfter(clock.instant())) {
                 throw new IllegalArgumentException("Issued-at is required for service tokens");
@@ -57,7 +64,7 @@ public final class InternalTokenVerifier {
             Set<String> scopes = scope instanceof String text
                     ? Arrays.stream(text.split(" +")).filter(value -> !value.isEmpty()).collect(Collectors.toSet())
                     : Set.of();
-            return new InternalIdentity(null, Set.copyOf(scopes));
+            return new InternalIdentity(null, subject, Set.copyOf(scopes));
         }
         if (subject == null) {
             throw new IllegalArgumentException("Subject is required");
@@ -66,6 +73,6 @@ public final class InternalTokenVerifier {
         if (!accountId.toString().equalsIgnoreCase(subject)) {
             throw new IllegalArgumentException("Invalid UUID");
         }
-        return new InternalIdentity(accountId, Set.of());
+        return new InternalIdentity(accountId, null, Set.of());
     }
 }

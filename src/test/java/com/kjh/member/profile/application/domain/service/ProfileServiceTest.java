@@ -1,6 +1,7 @@
 package com.kjh.member.profile.application.domain.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -10,9 +11,11 @@ import static org.mockito.Mockito.when;
 import com.kjh.member.common.StoreTransactions;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
+import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.time.Instant;
@@ -41,6 +44,14 @@ class ProfileServiceTest {
         when(profiles.createIfAbsent(accountId, nickname)).thenReturn(true);
         service.create(accountId, nickname);
         assertEvent("member.profile.created", snapshot("철수", null));
+    }
+
+    @Test
+    void memberStatusReturnsStoredStatusOrNotFound() {
+        when(profiles.findStatus(accountId)).thenReturn(Optional.of(MemberStatus.WITHDRAWN), Optional.empty());
+        assertEquals(MemberStatus.WITHDRAWN, service.status(accountId));
+        var missing = assertThrows(ProfileException.class, () -> service.status(accountId));
+        assertEquals(ProfileException.Reason.MEMBER_NOT_FOUND, missing.reason());
     }
 
     @Test

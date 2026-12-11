@@ -72,15 +72,18 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
             return path.equals("/api/members/me")
                     && ("GET".equals(request.getMethod()) || "PATCH".equals(request.getMethod()));
         }
+        if (path.matches("/api/internal/members/[^/;]+/status") && "GET".equals(request.getMethod())) {
+            return identity.grants("moderation-service", "member-status:read");
+        }
         if (path.matches("/api/internal/profiles/[^/]+")
                 && ("POST".equals(request.getMethod()) || "GET".equals(request.getMethod()))) {
-            return identity.scopes().contains("profiles:create");
+            return identity.grants("auth-service", "profiles:create");
         }
         if (path.matches("/api/internal/profiles/[^/]+") && "DELETE".equals(request.getMethod())) {
-            return identity.scopes().contains("profiles:withdraw");
+            return identity.grants("auth-service", "profiles:withdraw");
         }
         return "GET".equals(request.getMethod()) && path.equals("/api/internal/nicknames/availability")
-                && identity.scopes().contains("nicknames:read");
+                && identity.grants("auth-service", "nicknames:read");
     }
 
     private void reject(HttpServletResponse response, int status, String code, String message) throws IOException {

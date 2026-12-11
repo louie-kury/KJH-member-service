@@ -3,12 +3,14 @@ package com.kjh.member.profile.application.domain.service;
 import com.kjh.member.common.StoreTransactions;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
+import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -18,7 +20,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
-public final class ProfileService implements ManageProfileUseCase, CheckNicknameAvailabilityUseCase {
+public final class ProfileService
+        implements ManageProfileUseCase, CheckNicknameAvailabilityUseCase, ReadMemberStatusUseCase {
 
     private final ProfileStorePort profiles;
     private final OutboxStorePort outbox;
@@ -52,6 +55,12 @@ public final class ProfileService implements ManageProfileUseCase, CheckNickname
     @Override
     public Profile get(UUID accountId) {
         return profiles.find(accountId).orElseThrow(ProfileService::notFound);
+    }
+
+    @Override
+    public MemberStatus status(UUID accountId) {
+        return profiles.findStatus(accountId)
+                .orElseThrow(() -> new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
     }
 
     @Override

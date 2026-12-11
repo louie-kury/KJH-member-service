@@ -23,6 +23,16 @@ public final class ProfileSchemas {
             @Schema(description = "사용 가능하면 true, 중복이면 false입니다.") boolean available) {}
 
     @Schema(
+            name = "MemberStatusResult",
+            requiredProperties = {"code", "data"}
+    )
+    public record MemberStatusResult(int code, Status data) {}
+
+    public record Status(
+            @Schema(description = "회원 상태입니다.", allowableValues = {"ACTIVE", "WITHDRAWN", "SUSPENDED"})
+            String status) {}
+
+    @Schema(
             name = "CreateProfileRequest",
             requiredProperties = "nickname",
             additionalProperties = Schema.AdditionalPropertiesValue.FALSE
