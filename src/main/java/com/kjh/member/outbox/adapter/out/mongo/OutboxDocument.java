@@ -8,14 +8,15 @@ import org.bson.types.ObjectId;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-// The generated ObjectId orders events by storage; publishedAt stays absent until Kafka acknowledges the event.
+// sequence orders events of one aggregate by commit; ObjectId order is not reliable across processes or clocks.
+// publishedAt stays absent until Kafka acknowledges the event.
 @Document("outbox")
-record OutboxDocument(@Id ObjectId id, String eventId, String eventType, String aggregateUuid,
+record OutboxDocument(@Id ObjectId id, String eventId, String eventType, String aggregateUuid, long sequence,
         Map<String, Object> payload, Instant occurredAt, Instant publishedAt) {
 
-    static OutboxDocument from(OutboxEvent event) {
+    static OutboxDocument from(OutboxEvent event, long sequence) {
         return new OutboxDocument(null, event.eventId().toString(), event.eventType(),
-                event.aggregateUuid().toString(), event.payload(), event.occurredAt(), null);
+                event.aggregateUuid().toString(), sequence, event.payload(), event.occurredAt(), null);
     }
 
     OutboxEvent toEvent() {

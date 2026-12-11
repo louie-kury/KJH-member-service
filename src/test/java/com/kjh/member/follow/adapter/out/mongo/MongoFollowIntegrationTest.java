@@ -52,6 +52,7 @@ import java.util.Optional;
 import java.util.List;
 import java.util.HashSet;
 import java.util.Base64;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -574,8 +575,11 @@ class MongoFollowIntegrationTest {
         withdrawals.withdraw(following);
         withdrawals.withdraw(following);
 
-        assertEquals(List.of("member.follow.followed", "member.follow.unfollowed", "member.profile.withdrawn"),
-                outbox.findUnpublished(10).stream().map(OutboxEvent::eventType).toList());
+        var events = outbox.findUnpublished(10, Set.of());
+        assertEquals(List.of("member.follow.followed", "member.follow.unfollowed"), events.stream()
+                .filter(event -> event.aggregateUuid().equals(follower)).map(OutboxEvent::eventType).toList());
+        assertEquals(List.of("member.profile.withdrawn"), events.stream()
+                .filter(event -> event.aggregateUuid().equals(following)).map(OutboxEvent::eventType).toList());
     }
 
     @Test

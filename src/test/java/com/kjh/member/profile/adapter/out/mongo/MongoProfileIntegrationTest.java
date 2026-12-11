@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
@@ -223,7 +224,7 @@ class MongoProfileIntegrationTest {
         }
         service.update(id, new ProfileChanges(null, true, adapter.find(id).orElseThrow().statusMessage(), false));
 
-        var types = outbox.findUnpublished(10).stream().map(OutboxEvent::eventType).toList();
+        var types = outbox.findUnpublished(10, Set.of()).stream().map(OutboxEvent::eventType).toList();
         assertEquals("member.profile.created", types.get(0));
         assertEquals(3, types.size());
     }

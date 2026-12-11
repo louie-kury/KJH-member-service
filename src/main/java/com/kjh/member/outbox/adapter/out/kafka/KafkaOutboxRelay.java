@@ -39,30 +39,37 @@ public class KafkaOutboxRelay {
 
     @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.SECONDS)
     public void relay() {
-        List<OutboxEvent> events;
-        try {
-            events = outbox.findUnpublished(BATCH_SIZE);
-        } catch (RuntimeException exception) {
-            LOGGER.warn("Outbox read failed ({})", exception.getClass().getSimpleName());
-            return;
-        }
+        // Failed aggregates are skipped in later pages, so a stuck batch never hides other aggregates' events.
+        // Every read event is either published or blocks its aggregate, so each page shrinks the backlog.
         Set<UUID> blocked = new HashSet<>();
-        for (OutboxEvent event : events) {
-            if (blocked.contains(event.aggregateUuid())) {
-                continue;
-            }
+        while (true) {
+            List<OutboxEvent> events;
             try {
-                kafka.send(event.topic(), event.aggregateUuid().toString(), envelope(event))
-                        .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                outbox.markPublished(event.eventId(), Instant.now());
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
+                events = outbox.findUnpublished(BATCH_SIZE, blocked);
+            } catch (RuntimeException exception) {
+                LOGGER.warn("Outbox read failed ({})", exception.getClass().getSimpleName());
                 return;
-            } catch (ExecutionException | TimeoutException | RuntimeException exception) {
-                // Later events of the same aggregate wait so the key's partition keeps the stored order.
-                blocked.add(event.aggregateUuid());
-                LOGGER.warn("Outbox event {} was not published ({})", event.eventId(),
-                        exception.getClass().getSimpleName());
+            }
+            if (events.isEmpty()) {
+                return;
+            }
+            for (OutboxEvent event : events) {
+                if (blocked.contains(event.aggregateUuid())) {
+                    continue;
+                }
+                try {
+                    kafka.send(event.topic(), event.aggregateUuid().toString(), envelope(event))
+                            .get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    outbox.markPublished(event.eventId(), Instant.now());
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (ExecutionException | TimeoutException | RuntimeException exception) {
+                    // Later events of the same aggregate wait so the key's partition keeps the commit order.
+                    blocked.add(event.aggregateUuid());
+                    LOGGER.warn("Outbox event {} was not published ({})", event.eventId(),
+                            exception.getClass().getSimpleName());
+                }
             }
         }
     }

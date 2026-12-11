@@ -134,7 +134,11 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
 - 팔로우는 대기 관계 확정과 `followed` 저장만 트랜잭션으로 묶는다. 대기 관계는 탈퇴 정리가 볼 수 있도록 트랜잭션 밖에서 즉시 커밋한다.
 - 트랜잭션은 `common.StoreTransactions`가 `TransactionTemplate`으로 연다. 서비스 클래스는 `final`을 유지하며 메서드 일부만 트랜잭션으로 묶는다.
   `TransientTransactionError`(같은 문서 동시 수정의 WriteConflict 등)는 짧게 기다린 뒤 최대 3회까지 시도하고, 그래도 실패하면 기존과 같은 `503`을 응답한다.
-- 발행기 `KafkaOutboxRelay`는 1초 간격으로 미발행 이벤트를 저장 순서(`_id`)대로 최대 100건 읽는다. 실패한 이벤트의 `aggregateUuid`는 그 주기에서 멈춘다.
+- outbox 저장 시 같은 트랜잭션에서 `outbox_sequences`의 `aggregateUuid`별 카운터를 `$inc`로 올려 `sequence`에 기록한다.
+  같은 회원의 트랜잭션은 카운터 문서에서 충돌해 차례로 커밋되므로 `sequence` 순서가 커밋 순서와 같다. ObjectId는 프로세스·시계에 따라 순서가 뒤집힐 수 있어 순서 기준으로 쓰지 않는다.
+- 발행기 `KafkaOutboxRelay`는 1초 간격으로 미발행 이벤트를 `aggregateUuid`, `sequence` 순으로 100건씩 읽는다. 실패한 이벤트의 `aggregateUuid`는 그 주기에서 멈추고,
+  다음 페이지는 멈춘 회원을 제외하고 읽어 미발행 이벤트가 없을 때까지 계속한다. 앞 페이지가 계속 실패해도 다른 회원의 이벤트는 발행된다.
+- 발행기는 인스턴스마다 실행된다. 다중 인스턴스에서는 같은 이벤트가 중복 발행될 수 있으며 소비자의 `eventId` 중복 제거에 맡긴다. 한 인스턴스만 발행하게 할지는 다중 인스턴스 운영을 정할 때 결정한다.
 - 프로듀서는 `acks=all`, `enable.idempotence=true`를 사용한다. 발행 완료 outbox는 `publishedAt` TTL 인덱스로 7일 뒤 삭제한다.
 - MongoDB 다중 문서 트랜잭션은 레플리카셋이 필요하다. 로컬 Compose는 단일 노드 레플리카셋 `rs0`으로 실행한다.
   운영 MongoDB 전환은 별도 작업이며, 전환 전에는 이 기능을 운영에 배포하지 않는다.

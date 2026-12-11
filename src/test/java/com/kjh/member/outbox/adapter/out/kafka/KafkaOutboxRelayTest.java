@@ -3,7 +3,9 @@ package com.kjh.member.outbox.adapter.out.kafka;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -12,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,7 +39,7 @@ class KafkaOutboxRelayTest {
     void publishesEnvelopeKeyedByAggregateAndMarksItPublished() {
         UUID accountId = UUID.randomUUID();
         OutboxEvent event = event("member.profile.updated", accountId);
-        when(outbox.findUnpublished(100)).thenReturn(List.of(event));
+        when(outbox.findUnpublished(eq(100), any())).thenReturn(List.of(event), List.of());
         when(kafka.send(anyString(), anyString(), anyString())).thenReturn(acknowledged());
 
         relay.relay();
@@ -59,7 +62,7 @@ class KafkaOutboxRelayTest {
         OutboxEvent first = event("member.follow.followed", blocked);
         OutboxEvent second = event("member.follow.unfollowed", blocked);
         OutboxEvent unrelated = event("member.follow.followed", other);
-        when(outbox.findUnpublished(100)).thenReturn(List.of(first, second, unrelated));
+        when(outbox.findUnpublished(eq(100), any())).thenReturn(List.of(first, second, unrelated), List.of());
         when(kafka.send(anyString(), eq(blocked.toString()), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
         when(kafka.send(anyString(), eq(other.toString()), anyString())).thenReturn(acknowledged());
@@ -70,6 +73,26 @@ class KafkaOutboxRelayTest {
         verify(outbox, never()).markPublished(eq(first.eventId()), any());
         verify(outbox, never()).markPublished(eq(second.eventId()), any());
         verify(outbox).markPublished(eq(unrelated.eventId()), any());
+    }
+
+    @Test
+    void stuckFirstPageDoesNotHideLaterAggregates() {
+        List<OutboxEvent> stuck = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            stuck.add(event("member.follow.followed", UUID.randomUUID()));
+        }
+        OutboxEvent later = event("member.profile.updated", UUID.randomUUID());
+        when(outbox.findUnpublished(eq(100), any())).thenReturn(stuck, List.of(later), List.of());
+        when(kafka.send(eq("member.follow.v1"), anyString(), anyString()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("not authorized")));
+        when(kafka.send(eq("member.profile.v1"), anyString(), anyString())).thenReturn(acknowledged());
+
+        relay.relay();
+
+        verify(outbox, atLeastOnce()).findUnpublished(eq(100), argThat(excluded -> excluded.size() == 100
+                && stuck.stream().allMatch(event -> excluded.contains(event.aggregateUuid()))));
+        verify(outbox).markPublished(eq(later.eventId()), any());
+        verify(outbox, never()).markPublished(eq(stuck.get(0).eventId()), any());
     }
 
     private static OutboxEvent event(String eventType, UUID aggregateUuid) {
