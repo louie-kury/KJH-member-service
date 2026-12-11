@@ -2,9 +2,9 @@ spring:
   application:
     name: member-service
   mongodb:
-    uri: ${MEMBER_MONGODB_URI:mongodb://127.0.0.1:27018/member_service}
+    uri: ${MEMBER_MONGODB_URI:}
   kafka:
-    bootstrap-servers: ${MEMBER_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
     admin:
       # Applies the declared topic configs (member.profile.v1 compaction) to topics that already exist.
       modify-topic-configs: true
@@ -28,11 +28,11 @@ eureka:
   client:
     enabled: true
     register-with-eureka: true
+    fetch-registry: false
     service-url:
-      defaultZone: ${EUREKA_SERVER_URL}
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE}
   instance:
     instance-id: ${spring.cloud.client.hostname}:${spring.application.name}
-    prefer-ip-address: ${EUREKA_INSTANCE_PREFER_IP_ADDRESS:false}
     hostname: ${EUREKA_INSTANCE_HOSTNAME}
 
 member:
