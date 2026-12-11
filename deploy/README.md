@@ -28,7 +28,7 @@ docker compose --env-file .env -f deploy/service.yml up
 
 `.env` 는 커밋하지 않습니다. yml 에 `:-기본값` 이 있는 키는 `.env` 와 Actions 변수가 모두 없으면 그 기본값을 씁니다. `:?` 인 키는 값이 없으면 배포가 멈춥니다.
 
-`SPRING_PROFILES_ACTIVE`, `EUREKA_SERVER_URL`, `EUREKA_INSTANCE_PREFER_IP_ADDRESS`, `EUREKA_INSTANCE_HOSTNAME`은 Variables로 설정할 수 있습니다. 자격증명이 포함된 주소는 Secret으로 관리합니다. `MEMBER_MONGODB_URI`, `INTERNAL_JWT_SECRET`은 Secrets로 관리합니다. 개발 워크플로는 `secrets.INTERNAL_JWT_SECRET`을 컨테이너에 전달합니다.
+`SPRING_PROFILES_ACTIVE`, `EUREKA_SERVER_URL`, `EUREKA_INSTANCE_PREFER_IP_ADDRESS`, `EUREKA_INSTANCE_HOSTNAME`, `MEMBER_KAFKA_BOOTSTRAP_SERVERS`(기본값 `kafka:9092`)는 Variables로 설정할 수 있습니다. 자격증명이 포함된 주소는 Secret으로 관리합니다. `MEMBER_MONGODB_URI`, `INTERNAL_JWT_SECRET`은 Secrets로 관리합니다. 개발 워크플로는 `secrets.INTERNAL_JWT_SECRET`을 컨테이너에 전달합니다.
 
 운영 워크플로는 새 Secret이 없으면 기존 `vars.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.MEMBER_INTERNAL_TOKEN_SECRET`, `secrets.INTERNAL_AUTH_SECRET` 순서로 선택해 `INTERNAL_JWT_SECRET`으로 전달합니다. 운영 Secret과 배포는 별도로 전환합니다.
 
