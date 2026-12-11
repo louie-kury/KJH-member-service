@@ -155,10 +155,11 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
 
 ## 보안 경계
 
-- `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
+- `security`는 내부 JWT의 HMAC 서명, 발급자(`iss=gateway` 또는 아래 Moderation 서비스 토큰의 `iss=moderation-service`), 대상 서비스(`aud=member-service`), 필수 만료 시각(`exp`), 사용자 토큰 주체(`sub`)의 UUID 형식을 검증한다. 키 변환과 서명 알고리즘은 Gateway의 `GatewayAuthenticationConfiguration`과 `HmacInternalTokenIssuer` 구현을 기준으로 맞춘다.
 - 수정 대상 계정 UUID는 검증된 JWT의 `sub`에서 가져온다. 클라이언트가 헤더나 요청 본문에 전달한 사용자 ID는 인증 근거로 사용하지 않는다.
 - 내부 JWT 검증에 실패하면 프로필 유스케이스를 실행하지 않는다.
 - 내부 생성·닉네임 조회·탈퇴 정리는 `sub=auth-service`와 각각 `profiles:create`, `nicknames:read`, `profiles:withdraw` 권한을 검증한다. 서비스 토큰은 본인 API를 호출할 수 없고 사용자 토큰은 내부 API를 호출할 수 없다.
+- 회원 상태 조회는 Moderation이 직접 서명한 토큰만 허용한다. `iss`와 `sub`가 모두 `moderation-service`이고 `member-status:read` 권한이 있어야 한다. `moderation-service` 발급자는 다른 주체의 토큰을 만들 수 없으며, 서비스 권한은 발급 서비스에 묶여 Auth와 Moderation이 서로의 내부 API를 호출할 수 없다. 상세 계약은 [API 계약의 내부 JWT](api.md#내부-jwt)를 따른다.
 - 서비스 토큰은 `iat`가 필수이며 미래 발급 시각을 거부하고 유효기간을 최대 60초로 제한한다.
 
 ## 계층 간 데이터 변환
