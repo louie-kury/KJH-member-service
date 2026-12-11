@@ -17,26 +17,33 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.kjh.member.common.StoreTransactions;
 import com.kjh.member.follow.application.domain.model.Follow;
 import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
+import com.kjh.member.outbox.application.domain.model.OutboxEvent;
+import com.kjh.member.outbox.application.port.out.OutboxStorePort;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionOperations;
 
 class FollowServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-07T00:00:00Z");
     private final FollowStorePort follows = mock(FollowStorePort.class);
     private final ProfileStorePort profiles = mock(ProfileStorePort.class);
-    private final FollowService service = new FollowService(follows, profiles, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final OutboxStorePort outbox = mock(OutboxStorePort.class);
+    private final FollowService service = new FollowService(follows, profiles, outbox,
+            new StoreTransactions(TransactionOperations.withoutTransaction()), Clock.fixed(NOW, ZoneOffset.UTC));
     private final UUID followerId = UUID.randomUUID();
     private final UUID followingId = UUID.randomUUID();
 
@@ -50,6 +57,7 @@ class FollowServiceTest {
         var order = inOrder(follows);
         order.verify(follows).createPending(eq(follow), any());
         order.verify(follows).confirm(eq(followerId), eq(followingId), any());
+        assertFollowEvent("member.follow.followed");
     }
 
     @Test
@@ -60,6 +68,34 @@ class FollowServiceTest {
         assertTrue(service.follow(followerId, followingId));
         assertFalse(service.follow(followerId, followingId));
         verify(follows, times(1)).confirm(eq(followerId), eq(followingId), any());
+        verify(outbox, times(1)).append(any());
+    }
+
+    @Test
+    void unconfirmedFollowRecordsNoEvent() {
+        existingProfiles();
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(false);
+        assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void unfollowRecordsEventOnlyWhenConfirmedRelationshipWasRemoved() {
+        when(follows.delete(followerId, followingId)).thenReturn(true, false);
+        service.unfollow(followerId, followingId);
+        service.unfollow(followerId, followingId);
+        assertFollowEvent("member.follow.unfollowed");
+    }
+
+    private void assertFollowEvent(String eventType) {
+        ArgumentCaptor<OutboxEvent> event = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outbox).append(event.capture());
+        assertEquals(eventType, event.getValue().eventType());
+        assertEquals(followerId, event.getValue().aggregateUuid());
+        assertEquals(Map.of("followerUuid", followerId.toString(), "followingUuid", followingId.toString()),
+                event.getValue().payload());
+        assertEquals(NOW, event.getValue().occurredAt());
     }
 
     @Test

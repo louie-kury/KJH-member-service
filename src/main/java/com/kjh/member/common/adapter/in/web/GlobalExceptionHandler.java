@@ -4,8 +4,10 @@ import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -50,6 +52,13 @@ public final class GlobalExceptionHandler {
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
                     "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         };
+    }
+
+    // Outbox writes and transaction commits fail with storage exceptions rather than a feature's exception type.
+    @ExceptionHandler({DataAccessException.class, TransactionException.class})
+    ResponseEntity<ErrorResponse> storageUnavailable(RuntimeException exception) {
+        LOGGER.warn("Storage request failure ({})", exception.getClass().getSimpleName());
+        return error(503, "SERVICE_UNAVAILABLE", "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
     }
 
     @ExceptionHandler(Exception.class)

@@ -92,7 +92,8 @@ public class MongoFollowAdapter implements FollowStorePort, InitializingBean {
     @Override
     public boolean delete(UUID followerId, UUID followingId) {
         try {
-            return mongo.remove(byPair(followerId, followingId), FollowDocument.class).getDeletedCount() > 0;
+            FollowDocument removed = mongo.findAndRemove(byPair(followerId, followingId), FollowDocument.class);
+            return removed != null && removed.pendingUntil() == null;
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }

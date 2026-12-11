@@ -8,6 +8,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.kjh.member.common.StoreTransactions;
+import com.kjh.member.outbox.adapter.out.mongo.MongoOutboxAdapter;
+import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
 import com.kjh.member.profile.adapter.in.web.ProfileController;
 import com.kjh.member.profile.application.domain.model.Nickname;
@@ -48,6 +51,7 @@ class MongoProfileIntegrationTest {
     private static MongoClient client;
     private static MongoTemplate mongo;
     private static MongoProfileAdapter adapter;
+    private static MongoOutboxAdapter outbox;
     private MockMvc mvc;
 
     @BeforeAll
@@ -57,6 +61,8 @@ class MongoProfileIntegrationTest {
         mongo = new MongoTemplate(client, "member_it_" + UUID.randomUUID().toString().replace("-", ""));
         adapter = new MongoProfileAdapter(mongo);
         adapter.afterPropertiesSet();
+        outbox = new MongoOutboxAdapter(mongo);
+        outbox.afterPropertiesSet();
     }
 
     @AfterAll
@@ -72,7 +78,8 @@ class MongoProfileIntegrationTest {
     @BeforeEach
     void setUp() {
         mongo.getCollection("profiles").deleteMany(new Document());
-        var service = new ProfileService(adapter);
+        mongo.getCollection("outbox").deleteMany(new Document());
+        var service = new ProfileService(adapter, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
         mvc = MockMvcBuilders.standaloneSetup(new ProfileController(service, service, accountId -> {
                     throw new UnsupportedOperationException();
                 }))
@@ -192,6 +199,33 @@ class MongoProfileIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void concurrentServicePatchesAllSucceedAndRecordOnlyRealChanges() throws Exception {
+        UUID id = UUID.randomUUID();
+        var service = new ProfileService(adapter, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
+        assertTrue(service.create(id, new Nickname("Hello")));
+        assertFalse(service.create(id, new Nickname("Hello")));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            // A double-submitted PATCH conflicts inside the transaction; the retry must hide it instead of answering 503.
+            List<Callable<Profile>> patches = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                String message = "status-" + i;
+                patches.add(() -> service.update(id, new ProfileChanges(null, true, message, false)));
+            }
+            for (var result : executor.invokeAll(patches)) {
+                result.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        service.update(id, new ProfileChanges(null, true, adapter.find(id).orElseThrow().statusMessage(), false));
+
+        var types = outbox.findUnpublished(10).stream().map(OutboxEvent::eventType).toList();
+        assertEquals("member.profile.created", types.get(0));
+        assertEquals(3, types.size());
     }
 
     @Test

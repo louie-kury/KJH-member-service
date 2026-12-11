@@ -1,11 +1,15 @@
 package com.kjh.member.follow.application.domain.service;
 
+import com.kjh.member.common.StoreTransactions;
 import com.kjh.member.follow.application.domain.model.Follow;
 import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.port.in.ManageFollowUseCase;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
+import com.kjh.member.outbox.application.domain.model.OutboxEvent;
+import com.kjh.member.outbox.application.port.out.OutboxStorePort;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,16 +20,22 @@ public final class FollowService implements ManageFollowUseCase {
 
     private final FollowStorePort follows;
     private final ProfileStorePort profiles;
+    private final OutboxStorePort outbox;
+    private final StoreTransactions transactions;
     private final Clock clock;
 
     @Autowired
-    public FollowService(FollowStorePort follows, ProfileStorePort profiles) {
-        this(follows, profiles, Clock.systemUTC());
+    public FollowService(FollowStorePort follows, ProfileStorePort profiles, OutboxStorePort outbox,
+            StoreTransactions transactions) {
+        this(follows, profiles, outbox, transactions, Clock.systemUTC());
     }
 
-    FollowService(FollowStorePort follows, ProfileStorePort profiles, Clock clock) {
+    FollowService(FollowStorePort follows, ProfileStorePort profiles, OutboxStorePort outbox,
+            StoreTransactions transactions, Clock clock) {
         this.follows = follows;
         this.profiles = profiles;
+        this.outbox = outbox;
+        this.transactions = transactions;
         this.clock = clock;
     }
 
@@ -50,11 +60,21 @@ public final class FollowService implements ManageFollowUseCase {
             }
             throw exception;
         }
-        if (!follows.confirm(followerId, followingId, token)) {
-            // A withdrawal removed this generation or another request took it over; the client retry sees the final state.
-            throw new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
-        }
+        // Only confirmation joins the transaction: the pending pair must commit at once so a withdrawal sweep sees it.
+        transactions.run(() -> {
+            if (!follows.confirm(followerId, followingId, token)) {
+                // A withdrawal removed this generation or another request took it over; the client retry sees the final state.
+                throw new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
+            }
+            outbox.append(followEvent("member.follow.followed", followerId, followingId));
+        });
         return true;
+    }
+
+    private OutboxEvent followEvent(String eventType, UUID followerId, UUID followingId) {
+        return OutboxEvent.create(eventType, followerId,
+                Map.of("followerUuid", followerId.toString(), "followingUuid", followingId.toString()),
+                clock.instant());
     }
 
     private void requireMembers(UUID followerId, UUID followingId) {
@@ -67,6 +87,12 @@ public final class FollowService implements ManageFollowUseCase {
     public boolean unfollow(UUID followerId, UUID followingId) {
         Objects.requireNonNull(followerId, "followerId");
         Objects.requireNonNull(followingId, "followingId");
-        return follows.delete(followerId, followingId);
+        return transactions.execute(() -> {
+            boolean deleted = follows.delete(followerId, followingId);
+            if (deleted) {
+                outbox.append(followEvent("member.follow.unfollowed", followerId, followingId));
+            }
+            return deleted;
+        });
     }
 }

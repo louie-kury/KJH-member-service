@@ -17,6 +17,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.kjh.member.common.StoreTransactions;
+import com.kjh.member.outbox.adapter.out.mongo.MongoOutboxAdapter;
+import com.kjh.member.outbox.application.domain.model.OutboxEvent;
+import com.kjh.member.outbox.application.port.out.OutboxStorePort;
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
 import com.kjh.member.follow.adapter.in.web.FollowController;
 import com.kjh.member.follow.adapter.in.web.FollowReadController;
@@ -50,6 +54,7 @@ import java.util.HashSet;
 import java.util.Base64;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -74,6 +79,8 @@ class MongoFollowIntegrationTest {
     private static MongoTemplate mongo;
     private static MongoFollowAdapter adapter;
     private static MongoProfileAdapter profiles;
+    private static MongoOutboxAdapter outbox;
+    private static StoreTransactions transactions;
     private MockMvc mvc;
 
     @BeforeAll
@@ -85,6 +92,9 @@ class MongoFollowIntegrationTest {
         adapter.afterPropertiesSet();
         profiles = new MongoProfileAdapter(mongo);
         profiles.afterPropertiesSet();
+        outbox = new MongoOutboxAdapter(mongo);
+        outbox.afterPropertiesSet();
+        transactions = new StoreTransactions(mongo.getMongoDatabaseFactory());
     }
 
     @AfterAll
@@ -101,7 +111,9 @@ class MongoFollowIntegrationTest {
     void clearRelationships() {
         mongo.getCollection("follows").deleteMany(new Document());
         mongo.getCollection("profiles").deleteMany(new Document());
-        mvc = MockMvcBuilders.standaloneSetup(new FollowController(new FollowService(adapter, profiles)),
+        mongo.getCollection("outbox").deleteMany(new Document());
+        mvc = MockMvcBuilders.standaloneSetup(
+                        new FollowController(new FollowService(adapter, profiles, outbox, transactions)),
                         new FollowReadController(new ReadFollowService(adapter, profiles)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new InternalTokenFilter(new InternalTokenVerifier(SECRET), JsonMapper.builder().build()))
@@ -243,7 +255,7 @@ class MongoFollowIntegrationTest {
         create(new Follow(withdrawn, friend, now));
         create(new Follow(friend, withdrawn, now));
         create(new Follow(friend, stranger, now));
-        var withdrawals = new WithdrawalService(profiles, adapter);
+        var withdrawals = new WithdrawalService(profiles, adapter, outbox, transactions);
 
         withdrawals.withdraw(withdrawn);
         withdrawals.withdraw(withdrawn);
@@ -277,7 +289,7 @@ class MongoFollowIntegrationTest {
         profiles.createIfAbsent(withdrawn, new Nickname("Leaving"));
         Profile beforeWithdrawal = profiles.find(withdrawn).orElseThrow();
         // 1. Withdrawal completes and Auth receives 204, so it will not retry.
-        new WithdrawalService(profiles, adapter).withdraw(withdrawn);
+        new WithdrawalService(profiles, adapter, outbox, transactions).withdraw(withdrawn);
         // 2. A follow that passed its first check before the withdrawal inserts late,
         // 3. then both the recheck and the pending cleanup fail during an outage.
         ProfileStorePort lookups = spy(profiles);
@@ -288,7 +300,7 @@ class MongoFollowIntegrationTest {
         doThrow(new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE))
                 .when(store).deletePending(eq(follower), eq(withdrawn), any());
         Instant now = Instant.now();
-        var service = new FollowService(store, lookups);
+        var service = new FollowService(store, lookups, outbox, transactions);
         assertThrows(ProfileException.class, () -> service.follow(follower, withdrawn));
 
         // 4. After recovery the pair is invisible and carries the TTL expiry, so Mongo removes it without retries.
@@ -347,16 +359,19 @@ class MongoFollowIntegrationTest {
         FollowStorePort storeA = spy(adapter);
         // 1. Request A has inserted and rechecked its pending pair, and pauses before confirming.
         doAnswer(confirmation -> {
-            // 2. Withdrawal writes the tombstone, removes A's pending pair and returns 204.
-            new WithdrawalService(profiles, adapter).withdraw(withdrawn);
-            // 3. Request B, which passed its first check before the withdrawal, inserts a new pending pair.
-            assertTrue(adapter.createPending(lateFollow, requestB));
+            // Other requests run on their own threads, outside the transaction A's confirmation joins.
+            CompletableFuture.runAsync(() -> {
+                // 2. Withdrawal writes the tombstone, removes A's pending pair and returns 204.
+                new WithdrawalService(profiles, adapter, outbox, transactions).withdraw(withdrawn);
+                // 3. Request B, which passed its first check before the withdrawal, inserts a new pending pair.
+                assertTrue(adapter.createPending(lateFollow, requestB));
+            }).join();
             return confirmation.callRealMethod();
         }).when(storeA).confirm(eq(follower), eq(withdrawn), any());
 
         // 4. A tries to confirm with its own token and must not confirm B's pair.
         var exception = assertThrows(FollowException.class,
-                () -> new FollowService(storeA, profiles).follow(follower, withdrawn));
+                () -> new FollowService(storeA, profiles, outbox, transactions).follow(follower, withdrawn));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
         assertEquals(0, adapter.count(withdrawn, FollowDirection.FOLLOWERS));
         assertEquals(0, adapter.count(follower, FollowDirection.FOLLOWING));
@@ -377,7 +392,7 @@ class MongoFollowIntegrationTest {
     @Test
     void withdrawalWithoutProfileLeavesTombstoneThatBlocksLateCreation() {
         UUID accountId = UUID.randomUUID();
-        new WithdrawalService(profiles, adapter).withdraw(accountId);
+        new WithdrawalService(profiles, adapter, outbox, transactions).withdraw(accountId);
         assertFalse(profiles.createIfAbsent(accountId, new Nickname("Late")));
         assertTrue(profiles.find(accountId).isEmpty());
         assertFalse(profiles.nicknameExists(new Nickname("Late")));
@@ -541,6 +556,47 @@ class MongoFollowIntegrationTest {
         // An already confirmed pair is preserved and has no pending generation to confirm.
         assertEquals(created, adapter.confirm(follow.followerId(), follow.followingId(), token));
         return created;
+    }
+
+    @Test
+    void recordsOneEventPerActualChangeInStorageOrder() {
+        UUID follower = UUID.randomUUID();
+        UUID following = UUID.randomUUID();
+        profiles.createIfAbsent(follower, new Nickname("Writer"));
+        profiles.createIfAbsent(following, new Nickname("Reader"));
+        var follows = new FollowService(adapter, profiles, outbox, transactions);
+        var withdrawals = new WithdrawalService(profiles, adapter, outbox, transactions);
+
+        assertTrue(follows.follow(follower, following));
+        assertFalse(follows.follow(follower, following));
+        assertTrue(follows.unfollow(follower, following));
+        assertFalse(follows.unfollow(follower, following));
+        withdrawals.withdraw(following);
+        withdrawals.withdraw(following);
+
+        assertEquals(List.of("member.follow.followed", "member.follow.unfollowed", "member.profile.withdrawn"),
+                outbox.findUnpublished(10).stream().map(OutboxEvent::eventType).toList());
+    }
+
+    @Test
+    void outboxFailureRollsBackTheStateChange() {
+        UUID follower = UUID.randomUUID();
+        UUID following = UUID.randomUUID();
+        profiles.createIfAbsent(follower, new Nickname("Writer"));
+        profiles.createIfAbsent(following, new Nickname("Reader"));
+        UUID token = UUID.randomUUID();
+        adapter.createPending(new Follow(follower, following, Instant.now()), token);
+        assertTrue(adapter.confirm(follower, following, token));
+        OutboxStorePort failingOutbox = spy(outbox);
+        doThrow(new IllegalStateException("outbox down")).when(failingOutbox).append(any());
+
+        assertThrows(IllegalStateException.class,
+                () -> new FollowService(adapter, profiles, failingOutbox, transactions).unfollow(follower, following));
+        assertEquals(1, adapter.count(follower, FollowDirection.FOLLOWING));
+        assertThrows(IllegalStateException.class,
+                () -> new WithdrawalService(profiles, adapter, failingOutbox, transactions).withdraw(following));
+        assertTrue(profiles.find(following).isPresent());
+        assertEquals(0, mongo.getCollection("outbox").countDocuments());
     }
 
     private static Follow relationship() {

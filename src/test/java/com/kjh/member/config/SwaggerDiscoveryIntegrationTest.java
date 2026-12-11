@@ -3,6 +3,7 @@ package com.kjh.member.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.kjh.member.follow.adapter.out.mongo.MongoFollowAdapter;
+import com.kjh.member.outbox.adapter.out.mongo.MongoOutboxAdapter;
 import com.kjh.member.profile.adapter.out.mongo.MongoProfileAdapter;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -47,6 +48,9 @@ class SwaggerDiscoveryIntegrationTest {
 
     @MockitoBean
     private MongoFollowAdapter follows;
+
+    @MockitoBean
+    private MongoOutboxAdapter outbox;
 
     @Value("${local.server.port}")
     private int port;

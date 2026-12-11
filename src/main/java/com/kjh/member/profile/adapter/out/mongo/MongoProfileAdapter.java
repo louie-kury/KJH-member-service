@@ -40,17 +40,12 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
 
     @Override
     public boolean createIfAbsent(UUID accountId, Nickname nickname) {
+        // An existing or withdrawn UUID matches the upsert and changes nothing, so retries never hit the nickname index.
+        Update insertOnly = new Update().setOnInsert("nickname", nickname.value())
+                .setOnInsert("nicknameKey", nickname.key());
         try {
-            if (mongo.exists(byId(accountId), ProfileDocument.class)) {
-                return false;
-            }
-            mongo.insert(new ProfileDocument(accountId.toString(), nickname.value(), nickname.key(), null, null, null));
-            return true;
+            return mongo.upsert(byId(accountId), insertOnly, ProfileDocument.class).getUpsertedId() != null;
         } catch (DuplicateKeyException exception) {
-            // A concurrent retry or withdrawal for the same UUID must not become a nickname conflict.
-            if (mongo.exists(byId(accountId), ProfileDocument.class)) {
-                return false;
-            }
             throw new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
@@ -115,13 +110,17 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
     }
 
     @Override
-    public void withdraw(UUID accountId, Instant withdrawnAt) {
+    public boolean withdraw(UUID accountId, Instant withdrawnAt) {
         // Nicknames cannot contain ':', so this key releases the nickname and stays unique per UUID.
         Update update = new Update().min("withdrawnAt", withdrawnAt)
                 .set("nicknameKey", "withdrawn:" + accountId)
                 .unset("nickname").unset("statusMessage").unset("profileImageUrl");
         try {
+            boolean alreadyWithdrawn = mongo.exists(
+                    Query.query(Criteria.where("_id").is(accountId.toString()).and("withdrawnAt").exists(true)),
+                    ProfileDocument.class);
             mongo.upsert(byId(accountId), update, ProfileDocument.class);
+            return !alreadyWithdrawn;
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
