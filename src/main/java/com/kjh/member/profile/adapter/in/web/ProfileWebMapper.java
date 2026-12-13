@@ -40,7 +40,7 @@ final class ProfileWebMapper {
     }
 
     static ProfileChanges changes(Map<String, Object> body) {
-        allowOnly(body, Set.of("nickname", "statusMessage", "profileImageUrl"));
+        allowOnly(body, Set.of("nickname", "statusMessage", "profileMediaId"));
         Nickname nickname = body.containsKey("nickname") ? nickname(body.get("nickname")) : null;
         Object message = body.get("statusMessage");
         if (message != null && !(message instanceof String)) {
@@ -49,12 +49,23 @@ final class ProfileWebMapper {
         if (message instanceof String text && text.codePointCount(0, text.length()) > 100) {
             throw new ValidationException("statusMessage", "상태 메시지는 100자 이내로 입력해 주세요.");
         }
-        if (body.get("profileImageUrl") != null) {
-            throw new ValidationException("profileImageUrl",
-                    "이미지는 null로만 삭제할 수 있습니다.");
-        }
+        Object media = body.get("profileMediaId");
         return new ProfileChanges(nickname, body.containsKey("statusMessage"), (String) message,
-                body.containsKey("profileImageUrl"));
+                body.containsKey("profileMediaId"), media == null ? null : profileMediaId(media));
+    }
+
+    private static UUID profileMediaId(Object value) {
+        try {
+            if (value instanceof String text) {
+                UUID uuid = UUID.fromString(text);
+                if (uuid.toString().equalsIgnoreCase(text)) {
+                    return uuid;
+                }
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Reported below with the same message as a non-string value.
+        }
+        throw new ValidationException("profileMediaId", "사진 번호는 UUID 문자열 또는 null로 입력해 주세요.");
     }
 
     private static void allowOnly(Map<String, Object> body, Set<String> allowed) {

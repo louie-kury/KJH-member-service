@@ -38,6 +38,7 @@ public final class GlobalExceptionHandler {
             case NICKNAME_ALREADY_EXISTS -> error(409, exception.reason().name(),
                     "이미 사용 중인 닉네임입니다.");
             case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 한 개 이상 입력해 주세요.");
+            case INVALID_PROFILE_MEDIA -> error(400, exception.reason().name(), "사용할 수 없는 프로필 사진입니다.");
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
                     "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         };

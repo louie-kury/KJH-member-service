@@ -23,6 +23,7 @@ import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
 import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
@@ -78,25 +79,36 @@ class ProfileApiTest {
         when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, null));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":null}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.nickname").value("Hello"));
-        verify(profiles).update(accountId, new ProfileChanges(null, true, null, false));
+        verify(profiles).update(accountId, new ProfileChanges(null, true, null, false, null));
     }
 
     @Test
-    void acceptsIndividualNicknameAndImageReset() throws Exception {
+    void acceptsIndividualNicknamePhotoLinkAndPhotoReset() throws Exception {
         when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, null));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isOk());
-        verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false));
-        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"profileImageUrl\":null}"))
+        verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"profileMediaId\":null}"))
                 .andExpect(status().isOk());
-        verify(profiles).update(accountId, new ProfileChanges(null, false, null, true));
+        verify(profiles).update(accountId, new ProfileChanges(null, false, null, true, null));
+        UUID mediaId = UUID.randomUUID();
+        ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId + "/file");
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, photo));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profileMediaId\":\"" + mediaId + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profileMedia.mediaId").value(mediaId.toString()))
+                .andExpect(jsonPath("$.data.profileMedia.fileSize").value(10))
+                .andExpect(jsonPath("$.data.profileMedia.fileUrl").value("/media/" + mediaId + "/file"));
+        verify(profiles).update(accountId, new ProfileChanges(null, false, null, true, mediaId));
     }
 
     @Test
     void rejectsInvalidPatchBeforeExecutingUseCase() throws Exception {
         String[] invalid = {"{}", "{\"nickname\":null}", "{\"nickname\":\"!\",\"statusMessage\":\"hello\"}",
                 "{\"statusMessage\":7}", "{\"statusMessage\":\"" + "가".repeat(101) + "\"}",
-                "{\"profileImageUrl\":\"https://example.com/a.png\"}", "{\"accountId\":\"other\"}", "[]", "null", "{"};
+                "{\"profileImageUrl\":null}", "{\"profileMediaId\":\"not-a-uuid\"}", "{\"profileMediaId\":7}",
+                "{\"accountId\":\"other\"}", "[]", "null", "{"};
         for (String body : invalid) {
             mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest());
@@ -105,19 +117,34 @@ class ProfileApiTest {
     }
 
     @Test
-    void explainsUnsupportedImageUpdatesAndEmptyPatchesWithoutChangingData() throws Exception {
+    void explainsInvalidPhotoIdsAndEmptyPatchesWithoutChangingData() throws Exception {
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"profileImageUrl\":\"https://example.com/image.png\"}"))
+                        .content("{\"profileMediaId\":\"https://example.com/image.png\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
-                .andExpect(jsonPath("$.details[0].field").value("profileImageUrl"))
+                .andExpect(jsonPath("$.details[0].field").value("profileMediaId"))
                 .andExpect(jsonPath("$.details[0].message").value(
-                        "이미지는 null로만 삭제할 수 있습니다."));
+                        "사진 번호는 UUID 문자열 또는 null로 입력해 주세요."));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("EMPTY_PATCH"))
                 .andExpect(jsonPath("$.message").value("수정할 항목을 한 개 이상 입력해 주세요."));
         verifyNoInteractions(profiles, nicknames);
+    }
+
+    @Test
+    void mapsRejectedPhotoTo400AndMediaOutageTo503() throws Exception {
+        String body = "{\"profileMediaId\":\"" + UUID.randomUUID() + "\"}";
+        when(profiles.update(eq(accountId), any()))
+                .thenThrow(new ProfileException(ProfileException.Reason.INVALID_PROFILE_MEDIA))
+                .thenThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_PROFILE_MEDIA"))
+                .andExpect(jsonPath("$.message").value("사용할 수 없는 프로필 사진입니다."));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.errorCode").value("SERVICE_UNAVAILABLE"));
     }
 
     @Test

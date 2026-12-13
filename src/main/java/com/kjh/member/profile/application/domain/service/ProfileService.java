@@ -8,9 +8,11 @@ import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
 import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
+import com.kjh.member.profile.application.port.out.ProfileMediaPort;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -24,17 +26,21 @@ public final class ProfileService
         implements ManageProfileUseCase, CheckNicknameAvailabilityUseCase, ReadMemberStatusUseCase {
 
     private final ProfileStorePort profiles;
+    private final ProfileMediaPort media;
     private final OutboxStorePort outbox;
     private final StoreTransactions transactions;
     private final Clock clock;
 
     @Autowired
-    public ProfileService(ProfileStorePort profiles, OutboxStorePort outbox, StoreTransactions transactions) {
-        this(profiles, outbox, transactions, Clock.systemUTC());
+    public ProfileService(ProfileStorePort profiles, ProfileMediaPort media, OutboxStorePort outbox,
+            StoreTransactions transactions) {
+        this(profiles, media, outbox, transactions, Clock.systemUTC());
     }
 
-    ProfileService(ProfileStorePort profiles, OutboxStorePort outbox, StoreTransactions transactions, Clock clock) {
+    ProfileService(ProfileStorePort profiles, ProfileMediaPort media, OutboxStorePort outbox,
+            StoreTransactions transactions, Clock clock) {
         this.profiles = profiles;
+        this.media = media;
         this.outbox = outbox;
         this.transactions = transactions;
         this.clock = clock;
@@ -65,10 +71,13 @@ public final class ProfileService
 
     @Override
     public Profile update(UUID accountId, ProfileChanges changes) {
+        // The media call stays outside the transaction; if it fails nothing is stored and the old photo remains.
+        UUID mediaId = changes.profileMediaId();
+        ProfileMedia linked = mediaId == null ? null : media.link(accountId, mediaId);
         return transactions.execute(() -> {
             // Reading inside the transaction makes the comparison see exactly the state this update replaces.
             Profile before = profiles.find(accountId).orElseThrow(ProfileService::notFound);
-            Profile after = profiles.update(accountId, changes).orElseThrow(ProfileService::notFound);
+            Profile after = profiles.update(accountId, changes, linked).orElseThrow(ProfileService::notFound);
             if (!after.equals(before)) {
                 outbox.append(snapshotEvent("member.profile.updated", after));
             }
@@ -85,7 +94,8 @@ public final class ProfileService
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("nickname", profile.nickname());
         payload.put("statusMessage", profile.statusMessage());
-        payload.put("profileImageUrl", profile.profileImageUrl());
+        ProfileMedia photo = profile.profileMedia();
+        payload.put("profileMediaId", photo == null ? null : photo.mediaId().toString());
         return OutboxEvent.create(eventType, profile.accountId(), payload, clock.instant());
     }
 

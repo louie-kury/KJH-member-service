@@ -518,7 +518,9 @@ class MongoFollowIntegrationTest {
         profiles.createIfAbsent(owner, new Nickname("Owner"));
         profiles.createIfAbsent(peer, new Nickname("Peer"));
         mongo.getCollection("profiles").updateOne(new Document("_id", peer.toString()),
-                new Document("$set", new Document("profileImageUrl", "https://example.com/peer.png")));
+                new Document("$set", new Document("profileMedia", new Document("mediaId", UUID.randomUUID().toString())
+                        .append("fileName", "peer.png").append("contentType", "image/png").append("fileSize", 10L)
+                        .append("fileUrl", "https://example.com/peer.png"))));
         create(new Follow(owner, peer, Instant.EPOCH));
         create(new Follow(peer, owner, Instant.EPOCH));
         String prefix = "/api/members/" + owner;

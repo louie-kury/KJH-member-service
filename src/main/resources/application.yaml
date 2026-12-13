@@ -28,7 +28,8 @@ eureka:
   client:
     enabled: true
     register-with-eureka: true
-    fetch-registry: false
+    # Needed to resolve media-service for profile photo links.
+    fetch-registry: true
     service-url:
       defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE}
   instance:

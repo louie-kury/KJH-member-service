@@ -6,6 +6,7 @@ import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Instant;
 import java.util.Collection;
@@ -91,7 +92,7 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
     }
 
     @Override
-    public Optional<Profile> update(UUID accountId, ProfileChanges changes) {
+    public Optional<Profile> update(UUID accountId, ProfileChanges changes, ProfileMedia profileMedia) {
         Update update = new Update();
         if (changes.nickname() != null) {
             update.set("nickname", changes.nickname().value()).set("nicknameKey", changes.nickname().key());
@@ -99,8 +100,8 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         if (changes.statusMessagePresent()) {
             update.set("statusMessage", changes.statusMessage());
         }
-        if (changes.profileImageUrlPresent()) {
-            update.set("profileImageUrl", null);
+        if (changes.profileMediaPresent()) {
+            update.set("profileMedia", ProfileDocument.Media.from(profileMedia));
         }
         try {
             return Optional.ofNullable(mongo.findAndModify(activeById(accountId), update,
@@ -127,7 +128,9 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         // Nicknames cannot contain ':', so this key releases the nickname and stays unique per UUID.
         Update update = new Update().min("withdrawnAt", withdrawnAt)
                 .set("nicknameKey", "withdrawn:" + accountId)
-                .unset("nickname").unset("statusMessage").unset("profileImageUrl");
+                .unset("nickname").unset("statusMessage").unset("profileMedia")
+                // Profiles saved before #49 may still hold the removed profileImageUrl field.
+                .unset("profileImageUrl");
         try {
             boolean alreadyWithdrawn = mongo.exists(
                     Query.query(Criteria.where("_id").is(accountId.toString()).and("withdrawnAt").exists(true)),

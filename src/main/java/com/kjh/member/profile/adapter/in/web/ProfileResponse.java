@@ -1,10 +1,11 @@
 package com.kjh.member.profile.adapter.in.web;
 
 import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.UUID;
 
-@Schema(requiredProperties = {"accountId", "nickname", "statusMessage", "profileImageUrl"})
+@Schema(requiredProperties = {"accountId", "nickname", "statusMessage", "profileMedia"})
 public record ProfileResponse(
         @Schema(description = "Auth 계정 UUID입니다.") UUID accountId,
         @Schema(
@@ -16,14 +17,28 @@ public record ProfileResponse(
                 types = {"string", "null"}
         )
         String statusMessage,
-        @Schema(
-                description = "프로필 이미지 URL입니다. 설정하지 않았으면 null입니다.",
-                types = {"string", "null"}
-        )
-        String profileImageUrl) {
+        @Schema(description = "프로필 사진입니다. 설정하지 않았으면 null입니다.", types = {"object", "null"})
+        MediaRef profileMedia) {
 
     static ProfileResponse from(Profile profile) {
-        return new ProfileResponse(
-                profile.accountId(), profile.nickname(), profile.statusMessage(), profile.profileImageUrl());
+        return new ProfileResponse(profile.accountId(), profile.nickname(), profile.statusMessage(),
+                MediaRef.from(profile.profileMedia()));
+    }
+
+    @Schema(requiredProperties = {"mediaId", "fileName", "contentType", "fileSize", "fileUrl"})
+    public record MediaRef(
+            @Schema(description = "미디어 UUID입니다.") UUID mediaId,
+            @Schema(description = "원본 파일 이름입니다.", example = "photo.jpg") String fileName,
+            @Schema(description = "파일 형식입니다.", example = "image/jpeg") String contentType,
+            @Schema(description = "파일 크기(바이트)입니다.", example = "1024") long fileSize,
+            @Schema(
+                    description = "사진 파일 경로입니다.",
+                    example = "/media-service/api/media/550e8400-e29b-41d4-a716-446655440000/file"
+            ) String fileUrl) {
+
+        static MediaRef from(ProfileMedia media) {
+            return media == null ? null : new MediaRef(
+                    media.mediaId(), media.fileName(), media.contentType(), media.fileSize(), media.fileUrl());
+        }
     }
 }
