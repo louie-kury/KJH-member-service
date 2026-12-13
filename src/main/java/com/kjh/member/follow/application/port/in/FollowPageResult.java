@@ -10,5 +10,5 @@ public record FollowPageResult(List<Member> items, String nextCursor) {
         items = List.copyOf(items);
     }
 
-    public record Member(UUID accountId, Instant createdAt, String nickname, String profileImageUrl) {}
+    public record Member(UUID accountId, String handle, Instant createdAt, String nickname, String profileImageUrl) {}
 }

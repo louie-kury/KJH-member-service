@@ -12,8 +12,8 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -216,14 +216,14 @@ class MongoFollowIntegrationTest {
         profiles.createIfAbsent(follow.followerId(), Handle.of(follow.followerId(), null), new Nickname("First"));
         profiles.createIfAbsent(follow.followingId(), Handle.of(follow.followingId(), null), new Nickname("Second"));
         var profileSnapshot = mongo.getCollection("profiles").find().into(new ArrayList<>());
-        String path = "/api/members/me/following/" + follow.followingId();
+        String path = "/api/members/" + follow.followerId() + "/following/" + follow.followingId();
         String token = token(follow.followerId(), SECRET, "member-service", Instant.now().plusSeconds(60));
-        mvc.perform(post(path).servletPath(path).header("X-Internal-Token", token))
+        mvc.perform(put(path).servletPath(path).header("X-Internal-Token", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.following").value(true));
         Document original = mongo.getCollection("follows").find().first();
-        mvc.perform(post(path).servletPath(path).header("X-Internal-Token", token))
+        mvc.perform(put(path).servletPath(path).header("X-Internal-Token", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.following").value(true));
@@ -276,8 +276,8 @@ class MongoFollowIntegrationTest {
         assertTrue(profiles.createIfAbsent(UUID.randomUUID(), Handle.of(UUID.randomUUID(), null), new Nickname("Leaving")));
         assertFalse(profiles.createIfAbsent(withdrawn, Handle.of(withdrawn, null), new Nickname("Again")));
         assertTrue(profiles.find(withdrawn).isEmpty());
-        String path = "/api/members/me/following/" + withdrawn;
-        mvc.perform(post(path).servletPath(path)
+        String path = "/api/members/" + friend + "/following/" + withdrawn;
+        mvc.perform(put(path).servletPath(path)
                         .header("X-Internal-Token", token(friend, SECRET, "member-service", now.plusSeconds(60))))
                 .andExpect(status().isNotFound());
         assertEquals(1, mongo.getCollection("follows").countDocuments());
@@ -298,12 +298,15 @@ class MongoFollowIntegrationTest {
         doReturn(Optional.of(beforeWithdrawal))
                 .doThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE))
                 .when(lookups).find(withdrawn);
+        // The withdrawal already released the handle; the request resolved it before that.
+        doReturn(Optional.of(beforeWithdrawal)).when(lookups).findByHandle(handleOf(withdrawn));
         FollowStorePort store = spy(adapter);
         doThrow(new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE))
                 .when(store).deletePending(eq(follower), eq(withdrawn), any());
         Instant now = Instant.now();
         var service = new FollowService(store, lookups, outbox, transactions);
-        assertThrows(ProfileException.class, () -> service.follow(follower, withdrawn));
+        assertThrows(ProfileException.class,
+                () -> service.follow(follower, handleOf(follower), handleOf(withdrawn)));
 
         // 4. After recovery the pair is invisible and carries the TTL expiry, so Mongo removes it without retries.
         Document pending = mongo.getCollection("follows").find().first();
@@ -318,8 +321,8 @@ class MongoFollowIntegrationTest {
         assertEquals(new Document("pendingUntil", 1), ttl.get("key", Document.class));
         assertEquals(0, ((Number) ttl.get("expireAfterSeconds")).intValue());
         // A retried follow is still rejected and cannot confirm the pending pair.
-        String path = "/api/members/me/following/" + withdrawn;
-        mvc.perform(post(path).servletPath(path)
+        String path = "/api/members/" + follower + "/following/" + withdrawn;
+        mvc.perform(put(path).servletPath(path)
                         .header("X-Internal-Token", token(follower, SECRET, "member-service", now.plusSeconds(60))))
                 .andExpect(status().isNotFound());
         assertEquals(0, adapter.count(withdrawn, FollowDirection.FOLLOWERS));
@@ -373,7 +376,8 @@ class MongoFollowIntegrationTest {
 
         // 4. A tries to confirm with its own token and must not confirm B's pair.
         var exception = assertThrows(FollowException.class,
-                () -> new FollowService(storeA, profiles, outbox, transactions).follow(follower, withdrawn));
+                () -> new FollowService(storeA, profiles, outbox, transactions)
+                        .follow(follower, handleOf(follower), handleOf(withdrawn)));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
         assertEquals(0, adapter.count(withdrawn, FollowDirection.FOLLOWERS));
         assertEquals(0, adapter.count(follower, FollowDirection.FOLLOWING));
@@ -385,8 +389,8 @@ class MongoFollowIntegrationTest {
         // 5. B's recheck sees the tombstone and removes its own pending pair.
         adapter.deletePending(follower, withdrawn, requestB);
         assertEquals(0, mongo.getCollection("follows").countDocuments());
-        String path = "/api/members/me/following/" + withdrawn;
-        mvc.perform(post(path).servletPath(path).header("X-Internal-Token",
+        String path = "/api/members/" + follower + "/following/" + withdrawn;
+        mvc.perform(put(path).servletPath(path).header("X-Internal-Token",
                         token(follower, SECRET, "member-service", Instant.now().plusSeconds(60))))
                 .andExpect(status().isNotFound());
     }
@@ -408,31 +412,34 @@ class MongoFollowIntegrationTest {
         create(follow);
         var relationshipSnapshot = mongo.getCollection("follows").find().into(new ArrayList<>());
         var profileSnapshot = mongo.getCollection("profiles").find().into(new ArrayList<>());
-        String path = "/api/members/me/following/" + follow.followingId();
+        String path = "/api/members/" + follow.followerId() + "/following/" + follow.followingId();
         Instant expiry = Instant.now().plusSeconds(60);
         for (String invalid : new String[] {
                 token(follow.followerId(), "wrong-test-secret-for-hmac-32-bytes", "member-service", expiry),
                 token(follow.followerId(), SECRET, "board-service", expiry),
                 token(follow.followerId(), SECRET, "member-service", Instant.now().minusSeconds(60))}) {
-            for (var request : new MockHttpServletRequestBuilder[] {post(path), delete(path)}) {
+            for (var request : new MockHttpServletRequestBuilder[] {put(path), delete(path)}) {
                 mvc.perform(request.servletPath(path).header("X-Internal-Token", invalid))
                         .andExpect(status().isUnauthorized());
             }
         }
-        for (var request : new MockHttpServletRequestBuilder[] {post(path), delete(path)}) {
+        for (var request : new MockHttpServletRequestBuilder[] {put(path), delete(path)}) {
             mvc.perform(request.servletPath(path).header("X-Account-Id", follow.followerId()))
                     .andExpect(status().isUnauthorized());
         }
         String valid = token(follow.followerId(), SECRET, "member-service", expiry);
-        String self = "/api/members/me/following/" + follow.followerId();
-        mvc.perform(post(self).servletPath(self).header("X-Internal-Token", valid))
+        String self = "/api/members/" + follow.followerId() + "/following/" + follow.followerId();
+        mvc.perform(put(self).servletPath(self).header("X-Internal-Token", valid))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("SELF_FOLLOW"));
-        String missing = "/api/members/me/following/" + UUID.randomUUID();
-        mvc.perform(post(missing).servletPath(missing).header("X-Internal-Token", valid))
+        String missing = "/api/members/" + follow.followerId() + "/following/" + UUID.randomUUID();
+        mvc.perform(put(missing).servletPath(missing).header("X-Internal-Token", valid))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
-        mvc.perform(post(path).servletPath(path).header("X-Internal-Token",
-                        token(UUID.randomUUID(), SECRET, "member-service", expiry)))
-                .andExpect(status().isNotFound());
+        // Another member's valid token cannot act through this member's handle.
+        for (var request : new MockHttpServletRequestBuilder[] {put(path), delete(path)}) {
+            mvc.perform(request.servletPath(path).header("X-Internal-Token",
+                            token(follow.followingId(), SECRET, "member-service", expiry)))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
+        }
         assertEquals(relationshipSnapshot, mongo.getCollection("follows").find().into(new ArrayList<>()));
         assertEquals(profileSnapshot, mongo.getCollection("profiles").find().into(new ArrayList<>()));
     }
@@ -531,6 +538,7 @@ class MongoFollowIntegrationTest {
             mvc.perform(get(path).servletPath(path).header("X-Internal-Token", valid))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
                     .andExpect(jsonPath("$.data.items[0].accountId").value(peer.toString()))
+                    .andExpect(jsonPath("$.data.items[0].handle").value(peer.toString()))
                     .andExpect(jsonPath("$.data.items[0].nickname").value("Peer"))
                     .andExpect(jsonPath("$.data.items[0].profileImageUrl").value("https://example.com/peer.png"))
                     .andExpect(jsonPath("$.data.items[0].createdAt").value("1970-01-01T00:00:00Z"))
@@ -571,10 +579,12 @@ class MongoFollowIntegrationTest {
         var follows = new FollowService(adapter, profiles, outbox, transactions);
         var withdrawals = new WithdrawalService(profiles, adapter, outbox, transactions);
 
-        assertTrue(follows.follow(follower, following));
-        assertFalse(follows.follow(follower, following));
-        assertTrue(follows.unfollow(follower, following));
-        assertFalse(follows.unfollow(follower, following));
+        Handle mine = handleOf(follower);
+        Handle target = handleOf(following);
+        assertTrue(follows.follow(follower, mine, target));
+        assertFalse(follows.follow(follower, mine, target));
+        assertTrue(follows.unfollow(follower, mine, target));
+        assertFalse(follows.unfollow(follower, mine, target));
         withdrawals.withdraw(following);
         withdrawals.withdraw(following);
 
@@ -598,7 +608,8 @@ class MongoFollowIntegrationTest {
         doThrow(new IllegalStateException("outbox down")).when(failingOutbox).append(any());
 
         assertThrows(IllegalStateException.class,
-                () -> new FollowService(adapter, profiles, failingOutbox, transactions).unfollow(follower, following));
+                () -> new FollowService(adapter, profiles, failingOutbox, transactions)
+                        .unfollow(follower, handleOf(follower), handleOf(following)));
         assertEquals(1, adapter.count(follower, FollowDirection.FOLLOWING));
         assertThrows(IllegalStateException.class,
                 () -> new WithdrawalService(profiles, adapter, failingOutbox, transactions).withdraw(following));
@@ -608,5 +619,9 @@ class MongoFollowIntegrationTest {
 
     private static Follow relationship() {
         return new Follow(UUID.randomUUID(), UUID.randomUUID(), Instant.parse("2026-12-07T00:00:00Z"));
+    }
+
+    private static Handle handleOf(UUID accountId) {
+        return new Handle(accountId.toString());
     }
 }

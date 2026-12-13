@@ -7,7 +7,10 @@ Member #3은 신규 계정 프로필 생성과 본인 조회·수정, 닉네임 
 
 ## 결정
 
-- 본인 API는 `/api/members/me`, 생성은 `/api/internal/profiles/{accountId}`로 분리한다.
+- 본인 조회는 `/api/members/me`, 생성은 `/api/internal/profiles/{accountId}`로 분리한다.
+- (#54) 수정은 `PATCH /api/members/{handle}`로 바꾼다. 경로만 보고 대상 회원을 알 수 있게 팔로우 API와 경로 식별자를 handle로 맞춘다.
+  수정 대상은 여전히 내부 JWT의 `sub`로 정하고, 경로 handle의 회원이 `sub`와 다르면 `403`으로 거부한다.
+  없는 handle은 `404`다. handle 존재 여부는 공개 조회 API로 이미 드러나므로 `403`으로 숨기지 않는다.
 - 사용자 JWT의 검증된 UUID는 본인 API 대상이다. Auth 서비스 JWT의 주체는 `auth-service`이며,
   생성 대상 UUID는 경로에서 받는다. 서비스 권한은 `profiles:create`, `nicknames:read`로 구분한다.
 - 단일 `profiles` 문서의 `_id`로 Auth UUID 문자열을 사용한다.
@@ -18,6 +21,9 @@ Member #3은 신규 계정 프로필 생성과 본인 조회·수정, 닉네임 
 - 기존 Auth 테스트 데이터는 이관하지 않고 신규 가입부터 적용한다.
 
 ## 대안과 이유
+
+경로 handle을 수정 대상으로 쓰면 토큰과 경로가 어긋날 때 다른 회원을 수정할 수 있다.
+handle은 표시와 일관성을 위한 경로이고 권한 판단은 `sub`만으로 하며, 둘이 다르면 거부한다.
 
 사용자 토큰으로 내부 생성을 허용하면 일반 사용자와 Auth의 호출 권한을 구분할 수 없다.
 별도 서비스 주체와 권한을 검증해 생성·조회 권한을 제한한다.
