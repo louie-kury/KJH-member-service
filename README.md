@@ -57,7 +57,7 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 
 ## 프로필 API
 
-Gateway에서 `GET`, `PATCH /member-service/api/members/me`를 호출합니다.
+Gateway에서 본인 확인은 `GET /member-service/api/members/me`, 수정은 `PATCH /member-service/api/members/{handle}`(본인 handle)을 호출합니다.
 생성·닉네임 조회는 Auth 서비스 권한이 필요한 내부 API입니다.
 요청·응답과 JWT 권한은 [API 계약](docs/api.md), 검증 명령은 [테스트](docs/testing.md)를 참고합니다.
 기존 Auth 테스트 계정은 이관하지 않으며 신규 가입 연동은 Auth #40·Gateway #25 구현이 필요합니다.

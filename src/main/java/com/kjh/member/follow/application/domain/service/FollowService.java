@@ -7,6 +7,8 @@ import com.kjh.member.follow.application.port.in.ManageFollowUseCase;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import com.kjh.member.profile.application.domain.model.Handle;
+import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.util.Map;
@@ -40,7 +42,11 @@ public final class FollowService implements ManageFollowUseCase {
     }
 
     @Override
-    public boolean follow(UUID followerId, UUID followingId) {
+    public boolean follow(UUID followerId, Handle handle, Handle targetHandle) {
+        return follow(followerId, targetOf(followerId, handle, targetHandle));
+    }
+
+    boolean follow(UUID followerId, UUID followingId) {
         Follow follow = new Follow(followerId, followingId, clock.instant());
         requireMembers(followerId, followingId);
         // Each request confirms or removes only the pending generation it rechecked.
@@ -77,6 +83,20 @@ public final class FollowService implements ManageFollowUseCase {
                 clock.instant());
     }
 
+    // The path handle must name the caller, so nobody changes another member's relationships.
+    private UUID targetOf(UUID followerId, Handle handle, Handle targetHandle) {
+        if (!memberId(handle).equals(followerId)) {
+            throw new FollowException(FollowException.Reason.FORBIDDEN);
+        }
+        return memberId(targetHandle);
+    }
+
+    private UUID memberId(Handle handle) {
+        Objects.requireNonNull(handle, "handle");
+        return profiles.findByHandle(handle).map(Profile::accountId)
+                .orElseThrow(() -> new FollowException(FollowException.Reason.MEMBER_NOT_FOUND));
+    }
+
     private void requireMembers(UUID followerId, UUID followingId) {
         if (profiles.find(followerId).isEmpty() || profiles.find(followingId).isEmpty()) {
             throw new FollowException(FollowException.Reason.MEMBER_NOT_FOUND);
@@ -84,7 +104,11 @@ public final class FollowService implements ManageFollowUseCase {
     }
 
     @Override
-    public boolean unfollow(UUID followerId, UUID followingId) {
+    public boolean unfollow(UUID followerId, Handle handle, Handle targetHandle) {
+        return unfollow(followerId, targetOf(followerId, handle, targetHandle));
+    }
+
+    boolean unfollow(UUID followerId, UUID followingId) {
         Objects.requireNonNull(followerId, "followerId");
         Objects.requireNonNull(followingId, "followingId");
         return transactions.execute(() -> {

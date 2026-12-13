@@ -14,5 +14,7 @@ public interface ManageProfileUseCase {
 
     Profile get(Handle handle);
 
-    Profile update(UUID accountId, ProfileChanges changes);
+    // Updates only when the handle names the caller;
+    // another member's handle is FORBIDDEN, an unknown one MEMBER_NOT_FOUND.
+    Profile update(UUID accountId, Handle handle, ProfileChanges changes);
 }

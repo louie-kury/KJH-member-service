@@ -40,6 +40,7 @@ public final class GlobalExceptionHandler {
             case HANDLE_ALREADY_EXISTS -> error(409, exception.reason().name(), "이미 사용 중인 회원 주소입니다.");
             case EMPTY_PATCH -> error(400, exception.reason().name(), "수정할 항목을 한 개 이상 입력해 주세요.");
             case INVALID_PROFILE_MEDIA -> error(400, exception.reason().name(), "사용할 수 없는 프로필 사진입니다.");
+            case FORBIDDEN -> error(403, exception.reason().name(), "본인 회원 주소로만 요청할 수 있습니다.");
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),
                     "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.");
         };
@@ -50,6 +51,7 @@ public final class GlobalExceptionHandler {
         return switch (exception.reason()) {
             case SELF_FOLLOW -> error(400, exception.reason().name(), "자기 자신은 팔로우할 수 없습니다.");
             case MEMBER_NOT_FOUND -> error(404, exception.reason().name(), "회원 프로필을 찾을 수 없습니다.");
+            case FORBIDDEN -> error(403, exception.reason().name(), "본인 회원 주소로만 요청할 수 있습니다.");
             case INVALID_PAGE_SIZE -> error(400, exception.reason().name(), "limit은 1~100으로 입력해 주세요.");
             case INVALID_CURSOR -> error(400, exception.reason().name(), "페이지 정보가 올바르지 않습니다. 목록을 다시 조회해 주세요.");
             case SERVICE_UNAVAILABLE -> error(503, exception.reason().name(),

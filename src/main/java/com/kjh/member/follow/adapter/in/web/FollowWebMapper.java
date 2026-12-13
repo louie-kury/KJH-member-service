@@ -1,21 +1,17 @@
 package com.kjh.member.follow.adapter.in.web;
 
 import com.kjh.member.common.adapter.in.web.ValidationException;
-import java.util.UUID;
+import com.kjh.member.profile.application.domain.model.Handle;
 
 final class FollowWebMapper {
 
     private FollowWebMapper() {}
 
-    static UUID accountId(String value) {
+    static Handle handle(String field, String value) {
         try {
-            UUID uuid = UUID.fromString(value);
-            if (!uuid.toString().equalsIgnoreCase(value)) {
-                throw new IllegalArgumentException();
-            }
-            return uuid;
+            return new Handle(value);
         } catch (IllegalArgumentException exception) {
-            throw new ValidationException("accountId", "회원 UUID 형식을 확인해 주세요.");
+            throw new ValidationException(field, "회원 주소는 영문·숫자 4~20자 또는 회원 UUID로 입력해 주세요.");
         }
     }
 }

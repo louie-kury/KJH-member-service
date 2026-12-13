@@ -26,25 +26,25 @@ public final class FollowReadController {
         this.follows = follows;
     }
 
-    @GetMapping(value = "/api/members/{accountId}/followers", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/api/members/{handle}/followers", produces = MediaType.APPLICATION_JSON_VALUE)
     @ListFollowersDocumentation
-    public SuccessResponse followers(@PathVariable String accountId,
+    public SuccessResponse followers(@PathVariable String handle,
             @RequestParam(defaultValue = "20") int limit, @RequestParam(required = false) String cursor) {
-        return new SuccessResponse(200, FollowPageResponse.from(follows.list(FollowWebMapper.accountId(accountId),
+        return new SuccessResponse(200, FollowPageResponse.from(follows.list(FollowWebMapper.handle("handle", handle),
                 FollowDirection.FOLLOWERS, limit, cursor)));
     }
 
-    @GetMapping(value = "/api/members/{accountId}/following", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/api/members/{handle}/following", produces = MediaType.APPLICATION_JSON_VALUE)
     @ListFollowingDocumentation
-    public SuccessResponse following(@PathVariable String accountId,
+    public SuccessResponse following(@PathVariable String handle,
             @RequestParam(defaultValue = "20") int limit, @RequestParam(required = false) String cursor) {
-        return new SuccessResponse(200, FollowPageResponse.from(follows.list(FollowWebMapper.accountId(accountId),
+        return new SuccessResponse(200, FollowPageResponse.from(follows.list(FollowWebMapper.handle("handle", handle),
                 FollowDirection.FOLLOWING, limit, cursor)));
     }
 
-    @GetMapping(value = "/api/members/{accountId}/follow-counts", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/api/members/{handle}/follow-counts", produces = MediaType.APPLICATION_JSON_VALUE)
     @FollowCountsDocumentation
-    public SuccessResponse counts(@PathVariable String accountId) {
-        return new SuccessResponse(200, follows.counts(FollowWebMapper.accountId(accountId)));
+    public SuccessResponse counts(@PathVariable String handle) {
+        return new SuccessResponse(200, follows.counts(FollowWebMapper.handle("handle", handle)));
     }
 }

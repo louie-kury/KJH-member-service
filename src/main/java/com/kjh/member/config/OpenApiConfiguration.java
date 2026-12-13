@@ -50,6 +50,7 @@ public class OpenApiConfiguration {
                         401, "UNAUTHORIZED", "인증 정보가 없거나 올바르지 않습니다."))
                 .addResponses("Forbidden", error("접근 권한이 없습니다.",
                         403, "FORBIDDEN", "접근 권한이 없습니다."))
+                .addResponses("NotOwnHandle", notOwnHandle())
                 .addResponses("NotFound", error("회원 프로필이 없습니다.",
                         404, "PROFILE_NOT_FOUND", "프로필을 찾을 수 없습니다."))
                 .addResponses("MemberNotFound", error("본인 또는 대상 회원의 프로필이 없습니다.",
@@ -61,6 +62,15 @@ public class OpenApiConfiguration {
         return new OpenAPI().info(new Info().title("Member API").version("v1")
                 .description("회원 프로필과 팔로우 API입니다. 로그인 후 Gateway를 통해 호출합니다."))
                 .components(components);
+    }
+
+    private static ApiResponse notOwnHandle() {
+        var response = error("""
+                경로의 handle이 로그인한 회원의 것이 아니거나, 회원 토큰이 아닌 서비스 토큰으로 요청했습니다.
+                데이터는 바뀌지 않습니다.""", 403, "FORBIDDEN", "본인 회원 주소로만 요청할 수 있습니다.");
+        response.getContent().get("application/json").addExamples("serviceToken", new Example().value(
+                new ErrorResponse(403, "FORBIDDEN", "접근 권한이 없습니다.", null)));
+        return response;
     }
 
     private static ApiResponse error(String description, int status, String code, String message) {

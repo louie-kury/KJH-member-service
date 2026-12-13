@@ -80,8 +80,14 @@ class SwaggerDiscoveryIntegrationTest {
                 .isEqualTo("X-Internal-Token");
         assertThat(document.at("/components/securitySchemes/authServiceKey/name").asString())
                 .isEqualTo("X-Auth-Service-Key");
-        assertThat(document.at("/paths/~1api~1members~1me/patch/requestBody/content/application~1json/schema/$ref")
-                .asString()).endsWith("/PatchProfileRequest");
+        assertThat(document.at("/paths/~1api~1members~1me/patch").isMissingNode()).isTrue();
+        JsonNode patch = document.at("/paths/~1api~1members~1{handle}/patch");
+        assertThat(patch.at("/requestBody/content/application~1json/schema/$ref").asString())
+                .endsWith("/PatchProfileRequest");
+        assertThat(patch.at("/parameters/0/name").asString()).isEqualTo("handle");
+        assertThat(patch.at("/parameters/0/description").asString()).contains("GET /api/members/me");
+        assertThat(patch.at("/responses/403/$ref").asString()).endsWith("/NotOwnHandle");
+        assertThat(patch.at("/responses/404/$ref").asString()).endsWith("/MemberNotFound");
         assertThat(document.at("/components/schemas/PatchProfileRequest/additionalProperties").asBoolean()).isFalse();
         assertThat(document.at("/components/schemas/PatchProfileRequest/minProperties").asInt()).isEqualTo(1);
         assertThat(document.at("/paths/~1api~1internal~1profiles~1{accountId}/post/responses/201").isMissingNode())
@@ -98,17 +104,23 @@ class SwaggerDiscoveryIntegrationTest {
     @Test
     void documentsFollowMethodsIdentityAndSuccessState() throws Exception {
         JsonNode document = JSON.readTree(get("/api/docs").body());
-        JsonNode path = document.at("/paths/~1api~1members~1me~1following~1{accountId}");
-        assertThat(path.path("put").isMissingNode()).isTrue();
-        for (String method : new String[] {"post", "delete"}) {
+        assertThat(document.at("/paths/~1api~1members~1me~1following~1{accountId}").isMissingNode()).isTrue();
+        JsonNode path = document.at("/paths/~1api~1members~1{handle}~1following~1{targetHandle}");
+        assertThat(path.path("post").isMissingNode()).isTrue();
+        for (String method : new String[] {"put", "delete"}) {
             JsonNode operation = path.path(method);
             assertThat(operation.path("security").get(0).path("internalToken").isArray()).isTrue();
-            assertThat(operation.path("parameters").size()).isEqualTo(1);
-            JsonNode target = operation.path("parameters").get(0);
-            assertThat(target.path("name").asString()).isEqualTo("accountId");
-            assertThat(target.path("in").asString()).isEqualTo("path");
-            assertThat(target.path("required").asBoolean()).isTrue();
-            assertThat(target.at("/schema/format").asString()).isEqualTo("uuid");
+            assertThat(operation.path("parameters").size()).isEqualTo(2);
+            assertThat(operation.at("/parameters/0/name").asString()).isEqualTo("handle");
+            assertThat(operation.at("/parameters/0/description").asString()).contains("GET /api/members/me");
+            assertThat(operation.at("/parameters/1/name").asString()).isEqualTo("targetHandle");
+            for (JsonNode parameter : operation.path("parameters")) {
+                assertThat(parameter.path("in").asString()).isEqualTo("path");
+                assertThat(parameter.path("required").asBoolean()).isTrue();
+            }
+            assertThat(operation.path("description").asString()).contains("403", "멱등");
+            assertThat(operation.at("/responses/403/$ref").asString()).endsWith("/NotOwnHandle");
+            assertThat(operation.at("/responses/404/$ref").asString()).endsWith("/MemberNotFound");
             assertThat(operation.path("requestBody").isMissingNode()).isTrue();
             assertThat(operation.at("/responses/204").isMissingNode()).isTrue();
             JsonNode response = operation.at("/responses/200/content/application~1json");
@@ -116,7 +128,7 @@ class SwaggerDiscoveryIntegrationTest {
             JsonNode example = response.at("/example");
             assertThat(example.path("code").asInt()).isEqualTo(200);
             assertThat(example.at("/data/following").isBoolean()).isTrue();
-            assertThat(example.at("/data/following").asBoolean()).isEqualTo(method.equals("post"));
+            assertThat(example.at("/data/following").asBoolean()).isEqualTo(method.equals("put"));
             for (String status : new String[] {"400", "401", "403", "503"}) {
                 assertThat(operation.path("responses").has(status)).isTrue();
             }
@@ -126,19 +138,20 @@ class SwaggerDiscoveryIntegrationTest {
         assertThat(document.at("/components/schemas/FollowResponse/properties/following/type").asString())
                 .isEqualTo("boolean");
         assertThat(document.at("/components/schemas/FollowResponse/required").toString()).contains("following");
-        assertThat(path.at("/post/responses/404/$ref").asString()).endsWith("/MemberNotFound");
-        assertThat(path.at("/delete/responses/404").isMissingNode()).isTrue();
         assertThat(document.at("/components/responses/MemberNotFound/content/application~1json"
                 + "/examples/response/value/errorCode").asString()).isEqualTo("MEMBER_NOT_FOUND");
+        assertThat(document.at("/components/responses/NotOwnHandle/content/application~1json"
+                + "/examples/response/value/errorCode").asString()).isEqualTo("FORBIDDEN");
     }
 
     @Test
     void documentsAuthenticatedReadRoutesPaginationAndMemberFields() throws Exception {
         JsonNode document = JSON.readTree(get("/api/docs").body());
         for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
-            JsonNode operation = document.at("/paths/~1api~1members~1{accountId}~1" + suffix + "/get");
+            JsonNode operation = document.at("/paths/~1api~1members~1{handle}~1" + suffix + "/get");
             assertThat(operation.at("/security/0/internalToken").isArray()).isTrue();
             assertThat(operation.at("/responses/200").isMissingNode()).isFalse();
+            assertThat(operation.at("/parameters/0/name").asString()).isEqualTo("handle");
             for (String status : new String[] {"400", "401", "403", "404", "503"}) {
                 assertThat(operation.path("responses").has(status)).isTrue();
             }
@@ -163,7 +176,7 @@ class SwaggerDiscoveryIntegrationTest {
         JsonNode item = document.at("/components/schemas/FollowPageResponse/properties/items/items/$ref");
         String schema = item.asString().substring("#/components/schemas/".length());
         assertThat(document.at("/components/schemas/" + schema + "/properties").propertyNames())
-                .containsExactlyInAnyOrder("accountId", "createdAt", "nickname", "profileImageUrl");
+                .containsExactlyInAnyOrder("accountId", "handle", "createdAt", "nickname", "profileImageUrl");
     }
 
     @Test

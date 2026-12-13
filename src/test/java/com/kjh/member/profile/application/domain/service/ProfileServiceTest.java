@@ -8,6 +8,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.kjh.member.common.StoreTransactions;
@@ -66,6 +67,30 @@ class ProfileServiceTest {
         when(profiles.createIfAbsent(accountId, Handle.of(accountId, null), nickname)).thenReturn(false);
         service.create(accountId, Handle.of(accountId, null), nickname);
         verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void updateByHandleRequiresCallersOwnHandleBeforeAnyWrite() {
+        Handle mine = new Handle("caregiver01");
+        Handle other = new Handle("someone01");
+        Handle unknown = new Handle("nobody01");
+        Profile own = new Profile(accountId, "caregiver01", "철수", "안녕", null);
+        when(profiles.findByHandle(mine)).thenReturn(Optional.of(own));
+        when(profiles.findByHandle(other)).thenReturn(
+                Optional.of(new Profile(UUID.randomUUID(), "someone01", "영희", null, null)));
+        when(profiles.findByHandle(unknown)).thenReturn(Optional.empty());
+        ProfileChanges photo = new ProfileChanges(null, false, null, true, UUID.randomUUID());
+        assertEquals(ProfileException.Reason.FORBIDDEN,
+                assertThrows(ProfileException.class, () -> service.update(accountId, other, photo)).reason());
+        assertEquals(ProfileException.Reason.MEMBER_NOT_FOUND,
+                assertThrows(ProfileException.class, () -> service.update(accountId, unknown, photo)).reason());
+        verifyNoInteractions(media, outbox);
+        verify(profiles, never()).update(any(), any(), any());
+
+        when(profiles.find(accountId)).thenReturn(Optional.of(own));
+        when(profiles.update(accountId, changes, null)).thenReturn(
+                Optional.of(new Profile(accountId, "caregiver01", "철수", "반가워", null)));
+        assertEquals("반가워", service.update(accountId, mine, changes).statusMessage());
     }
 
     @Test
