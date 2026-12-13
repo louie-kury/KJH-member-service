@@ -108,6 +108,7 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
 
 - 프로필은 삭제하지 않고 `withdrawnAt`을 가진 tombstone으로 남긴다. 닉네임·상태 메시지·이미지 URL은 제거하고,
   `nicknameKey`를 `withdrawn:{UUID}`로 바꿔 유일 인덱스를 유지한 채 닉네임을 해제한다. 닉네임 형식에는 `:`가 없어 실제 닉네임과 충돌하지 않는다.
+  `handle`·`handleKey`는 제거한다. `uk_profile_handle`은 sparse 유일 인덱스라 handle 없는 tombstone끼리 충돌하지 않는다.
 - tombstone 기록은 단일 문서 upsert라 원자적이며 이 시점부터 프로필 조회·목록·수정·팔로우 대상에서 제외된다.
   프로필이 없던 계정도 tombstone을 남겨 늦게 도착한 초기 프로필 생성을 막는다. `withdrawnAt`은 최초 시각을 유지한다.
 - 관계 정리는 `followerId` 또는 `followingId`가 해당 UUID인 문서를 삭제한다. 두 단계를 하나의 트랜잭션으로 묶지 않고, 두 단계 모두 멱등이므로 부분 실패는 Auth 재시도로 수렴한다.

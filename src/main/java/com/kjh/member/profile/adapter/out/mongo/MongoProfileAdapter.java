@@ -1,6 +1,7 @@
 package com.kjh.member.profile.adapter.out.mongo;
 
 import com.kjh.member.common.MongoIndexStartup;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
@@ -28,6 +29,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
 
+    private static final String HANDLE_INDEX = "uk_profile_handle";
+
     private final MongoTemplate mongo;
 
     public MongoProfileAdapter(MongoTemplate mongo) {
@@ -38,17 +41,24 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
     public void afterPropertiesSet() {
         MongoIndexStartup.ensure(mongo.indexOps(ProfileDocument.class),
                 new Index().on("nicknameKey", Sort.Direction.ASC).unique().named("uk_profile_nickname"));
+        // Sparse: profiles created before handles and withdrawal tombstones have no handleKey.
+        MongoIndexStartup.ensure(mongo.indexOps(ProfileDocument.class),
+                new Index().on("handleKey", Sort.Direction.ASC).unique().sparse().named(HANDLE_INDEX));
     }
 
     @Override
-    public boolean createIfAbsent(UUID accountId, Nickname nickname) {
-        // An existing or withdrawn UUID matches the upsert and changes nothing, so retries never hit the nickname index.
-        Update insertOnly = new Update().setOnInsert("nickname", nickname.value())
+    public boolean createIfAbsent(UUID accountId, Handle handle, Nickname nickname) {
+        // An existing or withdrawn UUID matches the upsert and changes nothing, so retries never hit the unique indexes.
+        Update insertOnly = new Update().setOnInsert("handle", handle.value())
+                .setOnInsert("handleKey", handle.key())
+                .setOnInsert("nickname", nickname.value())
                 .setOnInsert("nicknameKey", nickname.key());
         try {
             return mongo.upsert(byId(accountId), insertOnly, ProfileDocument.class).getUpsertedId() != null;
         } catch (DuplicateKeyException exception) {
-            throw new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception);
+            boolean handleTaken = String.valueOf(exception.getMessage()).contains(HANDLE_INDEX);
+            throw new ProfileException(handleTaken ? ProfileException.Reason.HANDLE_ALREADY_EXISTS
+                    : ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception);
         } catch (DataAccessException exception) {
             throw unavailable(exception);
         }
@@ -129,6 +139,8 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
         Update update = new Update().min("withdrawnAt", withdrawnAt)
                 .set("nicknameKey", "withdrawn:" + accountId)
                 .unset("nickname").unset("statusMessage").unset("profileMedia")
+                // Auth frees the loginId on withdrawal, so the handle must be free for a new account.
+                .unset("handle").unset("handleKey")
                 // Profiles saved before #49 may still hold the removed profileImageUrl field.
                 .unset("profileImageUrl");
         try {

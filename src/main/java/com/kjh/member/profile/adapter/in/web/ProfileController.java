@@ -7,6 +7,7 @@ import com.kjh.member.profile.adapter.in.web.docs.MemberStatusDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.NicknameAvailabilityDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.PatchProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.WithdrawProfileDocumentation;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
@@ -70,11 +71,12 @@ public final class ProfileController {
             @PathVariable String accountId, @RequestBody Map<String, Object> body) {
         UUID uuid = ProfileWebMapper.accountId(accountId);
         Nickname nickname = ProfileWebMapper.initialNickname(body);
-        if (!profiles.create(uuid, nickname)) {
+        Handle handle = ProfileWebMapper.initialHandle(uuid, body);
+        if (!profiles.create(uuid, handle, nickname)) {
             return ResponseEntity.noContent().build();
         }
         return ResponseEntity.status(201).body(new SuccessResponse(201,
-                new ProfileResponse(uuid, nickname.value(), null, null)));
+                new ProfileResponse(uuid, handle.value(), nickname.value(), null, null)));
     }
 
     @DeleteMapping("/api/internal/profiles/{accountId}")

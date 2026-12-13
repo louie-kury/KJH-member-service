@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
@@ -66,7 +67,7 @@ class ProfileApiTest {
 
     @Test
     void getsProfileForVerifiedSubjectIgnoringClientIdentity() throws Exception {
-        when(profiles.get(accountId)).thenReturn(new Profile(accountId, "초코보호자", null, null));
+        when(profiles.get(accountId)).thenReturn(new Profile(accountId, accountId.toString(), "초코보호자", null, null));
         mvc.perform(user(get(ME), ME).header("X-Account-Id", UUID.randomUUID()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.accountId").value(accountId.toString()))
@@ -76,7 +77,7 @@ class ProfileApiTest {
 
     @Test
     void distinguishesOmittedFieldsAndExplicitNull() throws Exception {
-        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, null));
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":null}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.nickname").value("Hello"));
         verify(profiles).update(accountId, new ProfileChanges(null, true, null, false, null));
@@ -84,7 +85,7 @@ class ProfileApiTest {
 
     @Test
     void acceptsIndividualNicknamePhotoLinkAndPhotoReset() throws Exception {
-        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, null));
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isOk());
         verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
@@ -93,7 +94,7 @@ class ProfileApiTest {
         verify(profiles).update(accountId, new ProfileChanges(null, false, null, true, null));
         UUID mediaId = UUID.randomUUID();
         ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId + "/file");
-        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", null, photo));
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, photo));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"profileMediaId\":\"" + mediaId + "\"}"))
                 .andExpect(status().isOk())
@@ -149,7 +150,7 @@ class ProfileApiTest {
 
     @Test
     void acceptsOneHundredUnicodeCodePointsAndEmptyStatus() throws Exception {
-        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, "Hello", "", null));
+        when(profiles.update(eq(accountId), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", "", null));
         for (String message : new String[] {"", "😀".repeat(100)}) {
             mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"statusMessage\":\"" + message + "\"}"))
@@ -160,7 +161,7 @@ class ProfileApiTest {
     @Test
     void createsProfileAndReturnsNoContentForRetry() throws Exception {
         String path = "/api/internal/profiles/" + accountId;
-        when(profiles.create(accountId, new Nickname("Hello"))).thenReturn(true, false);
+        when(profiles.create(accountId, Handle.of(accountId, null), new Nickname("Hello"))).thenReturn(true, false);
         mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.data.accountId").value(accountId.toString()));
@@ -173,9 +174,45 @@ class ProfileApiTest {
     }
 
     @Test
+    void usesLoginIdAsHandleAndAccountIdForSocialAccounts() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        when(profiles.create(accountId, new Handle("Caregiver01"), new Nickname("Hello"))).thenReturn(true);
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\",\"loginId\":\"Caregiver01\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.handle").value("Caregiver01"));
+        when(profiles.create(accountId, new Handle(accountId.toString()), new Nickname("Hello"))).thenReturn(true);
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\",\"loginId\":null}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.handle").value(accountId.toString()));
+    }
+
+    @Test
+    void rejectsInvalidLoginIdWithoutCreating() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        String uuidLoginId = "\"" + UUID.randomUUID() + "\"";
+        for (String loginId : new String[] {"\"abc\"", "\"me\"", "\"has space\"", "1234", uuidLoginId}) {
+            mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"Hello\",\"loginId\":" + loginId + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.details[0].field").value("loginId"));
+        }
+        verifyNoInteractions(profiles);
+    }
+
+    @Test
+    void reportsHandleConflictAsDistinctCode() throws Exception {
+        String path = "/api/internal/profiles/" + accountId;
+        when(profiles.create(any(), any(), any()))
+                .thenThrow(new ProfileException(ProfileException.Reason.HANDLE_ALREADY_EXISTS));
+        mvc.perform(service(post(path), path, "profiles:create").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"Hello\",\"loginId\":\"caregiver01\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("HANDLE_ALREADY_EXISTS"));
+    }
+
+    @Test
     void reportsProfileDataWithoutReturningIt() throws Exception {
         String path = "/api/internal/profiles/" + accountId;
-        when(profiles.get(accountId)).thenReturn(new Profile(accountId, "Hello", null, null));
+        when(profiles.get(accountId)).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
         mvc.perform(service(get(path), path, "profiles:create"))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
         when(profiles.get(accountId)).thenThrow(new ProfileException(ProfileException.Reason.PROFILE_NOT_FOUND));

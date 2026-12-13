@@ -28,6 +28,7 @@ import com.kjh.member.follow.application.domain.model.Follow;
 import com.kjh.member.follow.application.domain.model.FollowDirection;
 import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
@@ -212,8 +213,8 @@ class MongoFollowIntegrationTest {
     @Test
     void httpRetriesPreserveRelationshipAndUnfollowPreservesOtherMembers() throws Exception {
         Follow follow = relationship();
-        profiles.createIfAbsent(follow.followerId(), new Nickname("First"));
-        profiles.createIfAbsent(follow.followingId(), new Nickname("Second"));
+        profiles.createIfAbsent(follow.followerId(), Handle.of(follow.followerId(), null), new Nickname("First"));
+        profiles.createIfAbsent(follow.followingId(), Handle.of(follow.followingId(), null), new Nickname("Second"));
         var profileSnapshot = mongo.getCollection("profiles").find().into(new ArrayList<>());
         String path = "/api/members/me/following/" + follow.followingId();
         String token = token(follow.followerId(), SECRET, "member-service", Instant.now().plusSeconds(60));
@@ -249,9 +250,9 @@ class MongoFollowIntegrationTest {
         UUID withdrawn = UUID.randomUUID();
         UUID friend = UUID.randomUUID();
         UUID stranger = UUID.randomUUID();
-        profiles.createIfAbsent(withdrawn, new Nickname("Leaving"));
-        profiles.createIfAbsent(friend, new Nickname("Friend"));
-        profiles.createIfAbsent(stranger, new Nickname("Stranger"));
+        profiles.createIfAbsent(withdrawn, Handle.of(withdrawn, null), new Nickname("Leaving"));
+        profiles.createIfAbsent(friend, Handle.of(friend, null), new Nickname("Friend"));
+        profiles.createIfAbsent(stranger, Handle.of(stranger, null), new Nickname("Stranger"));
         Instant now = Instant.now();
         create(new Follow(withdrawn, friend, now));
         create(new Follow(friend, withdrawn, now));
@@ -272,8 +273,8 @@ class MongoFollowIntegrationTest {
         assertEquals(0, adapter.count(friend, FollowDirection.FOLLOWERS));
         assertEquals(1, adapter.count(friend, FollowDirection.FOLLOWING));
         // The nickname is released, but the withdrawn UUID cannot be recreated or followed again.
-        assertTrue(profiles.createIfAbsent(UUID.randomUUID(), new Nickname("Leaving")));
-        assertFalse(profiles.createIfAbsent(withdrawn, new Nickname("Again")));
+        assertTrue(profiles.createIfAbsent(UUID.randomUUID(), Handle.of(UUID.randomUUID(), null), new Nickname("Leaving")));
+        assertFalse(profiles.createIfAbsent(withdrawn, Handle.of(withdrawn, null), new Nickname("Again")));
         assertTrue(profiles.find(withdrawn).isEmpty());
         String path = "/api/members/me/following/" + withdrawn;
         mvc.perform(post(path).servletPath(path)
@@ -286,8 +287,8 @@ class MongoFollowIntegrationTest {
     void lateFollowAfterWithdrawalStaysInvisibleAndExpiresWhenRecheckAndCleanupFail() throws Exception {
         UUID follower = UUID.randomUUID();
         UUID withdrawn = UUID.randomUUID();
-        profiles.createIfAbsent(follower, new Nickname("Stayer"));
-        profiles.createIfAbsent(withdrawn, new Nickname("Leaving"));
+        profiles.createIfAbsent(follower, Handle.of(follower, null), new Nickname("Stayer"));
+        profiles.createIfAbsent(withdrawn, Handle.of(withdrawn, null), new Nickname("Leaving"));
         Profile beforeWithdrawal = profiles.find(withdrawn).orElseThrow();
         // 1. Withdrawal completes and Auth receives 204, so it will not retry.
         new WithdrawalService(profiles, adapter, outbox, transactions).withdraw(withdrawn);
@@ -353,8 +354,8 @@ class MongoFollowIntegrationTest {
     void staleRequestCannotConfirmPendingPairRecreatedAfterWithdrawal() throws Exception {
         UUID follower = UUID.randomUUID();
         UUID withdrawn = UUID.randomUUID();
-        profiles.createIfAbsent(follower, new Nickname("Stayer"));
-        profiles.createIfAbsent(withdrawn, new Nickname("Leaving"));
+        profiles.createIfAbsent(follower, Handle.of(follower, null), new Nickname("Stayer"));
+        profiles.createIfAbsent(withdrawn, Handle.of(withdrawn, null), new Nickname("Leaving"));
         Follow lateFollow = new Follow(follower, withdrawn, Instant.now());
         UUID requestB = UUID.randomUUID();
         FollowStorePort storeA = spy(adapter);
@@ -394,7 +395,7 @@ class MongoFollowIntegrationTest {
     void withdrawalWithoutProfileLeavesTombstoneThatBlocksLateCreation() {
         UUID accountId = UUID.randomUUID();
         new WithdrawalService(profiles, adapter, outbox, transactions).withdraw(accountId);
-        assertFalse(profiles.createIfAbsent(accountId, new Nickname("Late")));
+        assertFalse(profiles.createIfAbsent(accountId, Handle.of(accountId, null), new Nickname("Late")));
         assertTrue(profiles.find(accountId).isEmpty());
         assertFalse(profiles.nicknameExists(new Nickname("Late")));
     }
@@ -402,8 +403,8 @@ class MongoFollowIntegrationTest {
     @Test
     void rejectedHttpRequestsPreserveRelationshipsAndProfiles() throws Exception {
         Follow follow = relationship();
-        profiles.createIfAbsent(follow.followerId(), new Nickname("First"));
-        profiles.createIfAbsent(follow.followingId(), new Nickname("Second"));
+        profiles.createIfAbsent(follow.followerId(), Handle.of(follow.followerId(), null), new Nickname("First"));
+        profiles.createIfAbsent(follow.followingId(), Handle.of(follow.followingId(), null), new Nickname("Second"));
         create(follow);
         var relationshipSnapshot = mongo.getCollection("follows").find().into(new ArrayList<>());
         var profileSnapshot = mongo.getCollection("profiles").find().into(new ArrayList<>());
@@ -515,8 +516,8 @@ class MongoFollowIntegrationTest {
     void httpReadsAnotherMembersListsWithProfilesCountsAndValidatedPagination() throws Exception {
         UUID owner = UUID.randomUUID();
         UUID peer = UUID.randomUUID();
-        profiles.createIfAbsent(owner, new Nickname("Owner"));
-        profiles.createIfAbsent(peer, new Nickname("Peer"));
+        profiles.createIfAbsent(owner, Handle.of(owner, null), new Nickname("Owner"));
+        profiles.createIfAbsent(peer, Handle.of(peer, null), new Nickname("Peer"));
         mongo.getCollection("profiles").updateOne(new Document("_id", peer.toString()),
                 new Document("$set", new Document("profileMedia", new Document("mediaId", UUID.randomUUID().toString())
                         .append("fileName", "peer.png").append("contentType", "image/png").append("fileSize", 10L)
@@ -565,8 +566,8 @@ class MongoFollowIntegrationTest {
     void recordsOneEventPerActualChangeInStorageOrder() {
         UUID follower = UUID.randomUUID();
         UUID following = UUID.randomUUID();
-        profiles.createIfAbsent(follower, new Nickname("Writer"));
-        profiles.createIfAbsent(following, new Nickname("Reader"));
+        profiles.createIfAbsent(follower, Handle.of(follower, null), new Nickname("Writer"));
+        profiles.createIfAbsent(following, Handle.of(following, null), new Nickname("Reader"));
         var follows = new FollowService(adapter, profiles, outbox, transactions);
         var withdrawals = new WithdrawalService(profiles, adapter, outbox, transactions);
 
@@ -588,8 +589,8 @@ class MongoFollowIntegrationTest {
     void outboxFailureRollsBackTheStateChange() {
         UUID follower = UUID.randomUUID();
         UUID following = UUID.randomUUID();
-        profiles.createIfAbsent(follower, new Nickname("Writer"));
-        profiles.createIfAbsent(following, new Nickname("Reader"));
+        profiles.createIfAbsent(follower, Handle.of(follower, null), new Nickname("Writer"));
+        profiles.createIfAbsent(following, Handle.of(following, null), new Nickname("Reader"));
         UUID token = UUID.randomUUID();
         adapter.createPending(new Follow(follower, following, Instant.now()), token);
         assertTrue(adapter.confirm(follower, following, token));
