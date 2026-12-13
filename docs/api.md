@@ -59,7 +59,7 @@ handle은 다른 회원의 프로필·팔로우 API 경로에 쓰는 변경 불�
 - 소셜 가입 계정은 `loginId`를 생략하거나 `null`로 보내며, 계정 UUID 표준 문자열을 저장한다.
 - Auth가 로그인 아이디를 대소문자 구분 없이 유일하게 관리하므로 handle도 소문자 키(`handleKey`)로 중복을 판정한다.
 - 탈퇴하면 Auth가 로그인 아이디를 해제하므로 handle도 지워 새 계정이 쓸 수 있게 한다.
-- handle 도입 전에 생성된 프로필은 [백필](../scripts/handle-backfill/README.md) 전까지 handle이 없어 handle로 조회되지 않는다. 결정 배경은 [ADR 0003](adr/0003-member-handle.md)이다.
+- handle 도입 전에 생성된 프로필은 [백필](../scripts/handle-backfill/README.md) 전까지 handle이 없어 handle로 조회되지 않고, 프로필 응답의 `handle`은 `null`이다. 결정 배경은 [ADR 0003](adr/0003-member-handle.md)이다.
 - `GET /api/members/{handle}`은 대소문자를 무시해 찾는다. 형식이 맞지 않으면 `400 VALIDATION_FAILED`(`handle`),
   없거나 탈퇴한 회원이면 `404 MEMBER_NOT_FOUND`다. 경로 `me`는 본인 조회로 처리된다.
 
