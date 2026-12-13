@@ -5,9 +5,19 @@ import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.UUID;
 
-@Schema(requiredProperties = {"accountId", "nickname", "statusMessage", "profileMedia"})
+@Schema(requiredProperties = {"accountId", "handle", "nickname", "statusMessage", "profileMedia"})
 public record ProfileResponse(
         @Schema(description = "Auth 계정 UUID입니다.") UUID accountId,
+        @Schema(
+                description = """
+                        회원 주소(handle)입니다. `GET /api/members/{handle}` 경로에 이 값을 넣어 프로필을 조회합니다.
+                        일반 가입 회원은 로그인 아이디, 소셜 가입 회원은 계정 UUID이며 바뀌지 않습니다.
+                        handle 도입 전에 가입했고 아직 백필되지 않은 회원은 null입니다.
+                        null이면 프로필 공유 링크 등 handle이 필요한 기능을 숨겨 주세요.
+                        """,
+                example = "caregiver01",
+                types = {"string", "null"}
+        ) String handle,
         @Schema(
                 description = "회원 닉네임입니다.",
                 example = "초코보호자"
@@ -21,7 +31,7 @@ public record ProfileResponse(
         MediaRef profileMedia) {
 
     static ProfileResponse from(Profile profile) {
-        return new ProfileResponse(profile.accountId(), profile.nickname(), profile.statusMessage(),
+        return new ProfileResponse(profile.accountId(), profile.handle(), profile.nickname(), profile.statusMessage(),
                 MediaRef.from(profile.profileMedia()));
     }
 

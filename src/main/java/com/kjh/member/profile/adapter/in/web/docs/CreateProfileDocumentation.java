@@ -20,6 +20,7 @@ import java.lang.annotation.Target;
         description = """
                 회원가입 시 Auth 서비스가 프로필을 생성합니다. 프런트에서 직접 호출하지 않습니다.
                 이미 프로필이 있으면 기존 정보를 유지합니다.
+                닉네임이 겹치면 `NICKNAME_ALREADY_EXISTS`, 회원 주소가 겹치면 `HANDLE_ALREADY_EXISTS`로 409를 반환합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")

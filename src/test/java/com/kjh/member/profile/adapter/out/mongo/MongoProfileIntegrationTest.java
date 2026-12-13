@@ -14,6 +14,7 @@ import com.kjh.member.outbox.adapter.out.mongo.MongoOutboxAdapter;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.common.adapter.in.web.GlobalExceptionHandler;
 import com.kjh.member.profile.adapter.in.web.ProfileController;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
@@ -101,8 +102,8 @@ class MongoProfileIntegrationTest {
         UUID active = UUID.randomUUID();
         UUID withdrawn = UUID.randomUUID();
         UUID tombstoneOnly = UUID.randomUUID();
-        adapter.createIfAbsent(active, new Nickname("Hello"));
-        adapter.createIfAbsent(withdrawn, new Nickname("Other"));
+        adapter.createIfAbsent(active, Handle.of(active, null), new Nickname("Hello"));
+        adapter.createIfAbsent(withdrawn, Handle.of(withdrawn, null), new Nickname("Other"));
         adapter.withdraw(withdrawn, java.time.Instant.parse("2026-12-11T00:00:00Z"));
         adapter.withdraw(tombstoneOnly, java.time.Instant.parse("2026-12-11T00:00:00Z"));
         assertEquals(java.util.Optional.of(MemberStatus.ACTIVE), adapter.findStatus(active));
@@ -115,47 +116,87 @@ class MongoProfileIntegrationTest {
     void batchLookupReturnsOnlyRequestedExistingProfilesAndAcceptsEmptyInput() {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        adapter.createIfAbsent(first, new Nickname("Hello"));
-        adapter.createIfAbsent(second, new Nickname("Other"));
+        adapter.createIfAbsent(first, Handle.of(first, null), new Nickname("Hello"));
+        adapter.createIfAbsent(second, Handle.of(second, null), new Nickname("Other"));
         var result = adapter.findAll(List.of(second, UUID.randomUUID(), first));
-        assertEquals(java.util.Set.of(new Profile(first, "Hello", null, null),
-                new Profile(second, "Other", null, null)), new java.util.HashSet<>(result));
+        assertEquals(java.util.Set.of(new Profile(first, first.toString(), "Hello", null, null),
+                new Profile(second, second.toString(), "Other", null, null)), new java.util.HashSet<>(result));
         assertTrue(adapter.findAll(List.of()).isEmpty());
     }
 
     @Test
     void preservesExistingProfileOnRetryWithAnotherOrConflictingNickname() {
         UUID id = UUID.randomUUID();
-        assertTrue(adapter.createIfAbsent(id, new Nickname("Hello")));
-        assertTrue(adapter.createIfAbsent(UUID.randomUUID(), new Nickname("Other")));
+        assertTrue(adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello")));
+        assertTrue(adapter.createIfAbsent(UUID.randomUUID(), Handle.of(UUID.randomUUID(), null), new Nickname("Other")));
         adapter.update(id, new ProfileChanges(null, true, "keep", false, null), null);
-        assertFalse(adapter.createIfAbsent(id, new Nickname("Other")));
-        assertEquals(new Profile(id, "Hello", "keep", null), adapter.find(id).orElseThrow());
+        assertFalse(adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Other")));
+        assertEquals(new Profile(id, id.toString(), "Hello", "keep", null), adapter.find(id).orElseThrow());
     }
 
     @Test
     void enforcesCaseInsensitiveUniquenessAndAtomicPatch() {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        adapter.createIfAbsent(first, new Nickname("Hello"));
-        adapter.createIfAbsent(second, new Nickname("Other"));
+        adapter.createIfAbsent(first, Handle.of(first, null), new Nickname("Hello"));
+        adapter.createIfAbsent(second, Handle.of(second, null), new Nickname("Other"));
         assertTrue(adapter.nicknameExists(new Nickname("hELLo")));
         ProfileException createConflict = assertThrows(ProfileException.class,
-                () -> adapter.createIfAbsent(UUID.randomUUID(), new Nickname("HELLO")));
+                () -> adapter.createIfAbsent(UUID.randomUUID(), Handle.of(UUID.randomUUID(), null), new Nickname("HELLO")));
         assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, createConflict.reason());
         ProfileException updateConflict = assertThrows(ProfileException.class,
                 () -> adapter.update(second,
                         new ProfileChanges(new Nickname("hello"), true, "must not save", true, null), null));
         assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, updateConflict.reason());
-        assertEquals(new Profile(second, "Other", null, null), adapter.find(second).orElseThrow());
+        assertEquals(new Profile(second, second.toString(), "Other", null, null), adapter.find(second).orElseThrow());
         assertEquals("HELLO", adapter.update(first,
                 new ProfileChanges(new Nickname("HELLO"), false, null, false, null), null).orElseThrow().nickname());
     }
 
     @Test
+    void storesHandleAndRejectsCaseInsensitiveDuplicate() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        adapter.createIfAbsent(first, Handle.of(first, "Caregiver01"), new Nickname("Hello"));
+        assertEquals("Caregiver01", adapter.find(first).orElseThrow().handle());
+        ProfileException conflict = assertThrows(ProfileException.class,
+                () -> adapter.createIfAbsent(second, Handle.of(second, "caregiver01"), new Nickname("Other")));
+        assertEquals(ProfileException.Reason.HANDLE_ALREADY_EXISTS, conflict.reason());
+        assertTrue(adapter.find(second).isEmpty());
+    }
+
+    @Test
+    void withdrawalReleasesHandleAndTombstonesWithoutHandleCoexist() {
+        UUID leaving = UUID.randomUUID();
+        UUID joining = UUID.randomUUID();
+        adapter.createIfAbsent(leaving, Handle.of(leaving, "caregiver01"), new Nickname("Hello"));
+        adapter.withdraw(leaving, java.time.Instant.parse("2026-12-13T00:00:00Z"));
+        adapter.withdraw(UUID.randomUUID(), java.time.Instant.parse("2026-12-13T00:00:00Z"));
+        Document tombstone = mongo.getCollection("profiles").find(new Document("_id", leaving.toString())).first();
+        assertFalse(tombstone.containsKey("handle") || tombstone.containsKey("handleKey"));
+        assertTrue(adapter.createIfAbsent(joining, Handle.of(joining, "CAREGIVER01"), new Nickname("Other")));
+        assertEquals("CAREGIVER01", adapter.find(joining).orElseThrow().handle());
+        assertEquals(joining, adapter.findByHandle(new Handle("caregiver01")).orElseThrow().accountId());
+    }
+
+    @Test
+    void findsByHandleIgnoringCaseAndSkipsWithdrawnMembers() {
+        UUID member = UUID.randomUUID();
+        UUID social = UUID.randomUUID();
+        adapter.createIfAbsent(member, Handle.of(member, "Caregiver01"), new Nickname("Hello"));
+        adapter.createIfAbsent(social, Handle.of(social, null), new Nickname("Other"));
+        assertEquals(member, adapter.findByHandle(new Handle("cAREGIVER01")).orElseThrow().accountId());
+        assertEquals(social, adapter.findByHandle(new Handle(social.toString().toUpperCase()))
+                .orElseThrow().accountId());
+        assertTrue(adapter.findByHandle(new Handle("nobody01")).isEmpty());
+        adapter.withdraw(member, java.time.Instant.parse("2026-12-13T00:00:00Z"));
+        assertTrue(adapter.findByHandle(new Handle("caregiver01")).isEmpty());
+    }
+
+    @Test
     void updatesOnlyIncludedFieldsAndAllowsNullReset() {
         UUID id = UUID.randomUUID();
-        adapter.createIfAbsent(id, new Nickname("Hello"));
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
         UUID mediaId = UUID.randomUUID();
         adapter.update(id, new ProfileChanges(null, false, null, true, mediaId), photo(mediaId));
         Profile changed = adapter.update(id, new ProfileChanges(null, true, "hello", false, null), null).orElseThrow();
@@ -163,7 +204,7 @@ class MongoProfileIntegrationTest {
         assertEquals(photo(mediaId), adapter.find(id).orElseThrow().profileMedia());
         assertEquals("Hello", changed.nickname());
         assertEquals("hello", changed.statusMessage());
-        assertEquals(new Profile(id, "Hello", null, null),
+        assertEquals(new Profile(id, id.toString(), "Hello", null, null),
                 adapter.update(id, new ProfileChanges(null, true, null, true, null), null).orElseThrow());
         assertTrue(adapter.update(UUID.randomUUID(),
                 new ProfileChanges(null, true, "hello", false, null), null).isEmpty());
@@ -176,7 +217,7 @@ class MongoProfileIntegrationTest {
         try {
             List<Callable<Boolean>> retries = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
-                retries.add(() -> adapter.createIfAbsent(id, new Nickname("RaceName")));
+                retries.add(() -> adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("RaceName")));
             }
             int created = 0;
             for (var result : executor.invokeAll(retries)) {
@@ -189,7 +230,7 @@ class MongoProfileIntegrationTest {
             for (int i = 0; i < 8; i++) {
                 contenders.add(() -> {
                     try {
-                        return adapter.createIfAbsent(UUID.randomUUID(), new Nickname("Unique"));
+                        return adapter.createIfAbsent(UUID.randomUUID(), Handle.of(UUID.randomUUID(), null), new Nickname("Unique"));
                     } catch (ProfileException exception) {
                         assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, exception.reason());
                         return false;
@@ -211,7 +252,7 @@ class MongoProfileIntegrationTest {
     @Test
     void concurrentDisjointPatchesPreserveBothChanges() throws Exception {
         UUID id = UUID.randomUUID();
-        adapter.createIfAbsent(id, new Nickname("Hello"));
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
         var executor = Executors.newFixedThreadPool(2);
         try {
             var results = executor.invokeAll(List.<Callable<Profile>>of(
@@ -221,7 +262,7 @@ class MongoProfileIntegrationTest {
             for (var result : results) {
                 result.get();
             }
-            assertEquals(new Profile(id, "Changed", "hello", null), adapter.find(id).orElseThrow());
+            assertEquals(new Profile(id, id.toString(), "Changed", "hello", null), adapter.find(id).orElseThrow());
         } finally {
             executor.shutdownNow();
         }
@@ -232,8 +273,8 @@ class MongoProfileIntegrationTest {
         UUID id = UUID.randomUUID();
         var service = new ProfileService(
                 adapter, MEDIA, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
-        assertTrue(service.create(id, new Nickname("Hello")));
-        assertFalse(service.create(id, new Nickname("Hello")));
+        assertTrue(service.create(id, Handle.of(id, null), new Nickname("Hello")));
+        assertFalse(service.create(id, Handle.of(id, null), new Nickname("Hello")));
         var executor = Executors.newFixedThreadPool(2);
         try {
             // A double-submitted PATCH conflicts inside the transaction; the retry must hide it instead of answering 503.
@@ -258,7 +299,7 @@ class MongoProfileIntegrationTest {
     @Test
     void rejectedHttpRequestsPreserveMongoValues() throws Exception {
         UUID id = UUID.randomUUID();
-        adapter.createIfAbsent(id, new Nickname("Hello"));
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
         String path = "/api/members/me";
         String body = "{\"statusMessage\":\"must not save\"}";
         mvc.perform(patch(path).servletPath(path).contentType(MediaType.APPLICATION_JSON).content(body))
@@ -275,7 +316,7 @@ class MongoProfileIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"nickname\":\"!\",\"statusMessage\":\"must not save\"}"))
                 .andExpect(status().isBadRequest());
-        assertEquals(new Profile(id, "Hello", null, null), adapter.find(id).orElseThrow());
+        assertEquals(new Profile(id, id.toString(), "Hello", null, null), adapter.find(id).orElseThrow());
         String internal = "/api/internal/profiles/" + UUID.randomUUID();
         mvc.perform(post(internal).servletPath(internal)
                         .header("X-Internal-Token", token("auth-service", "member-service", SECRET, null))
@@ -293,7 +334,7 @@ class MongoProfileIntegrationTest {
     void linkedPhotoIsStoredAndPublishedThenClearedOnWithdrawal() throws Exception {
         UUID id = UUID.randomUUID();
         UUID mediaId = UUID.randomUUID();
-        adapter.createIfAbsent(id, new Nickname("Hello"));
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
         // Profiles saved before #49 may carry the removed URL field.
         mongo.getCollection("profiles").updateOne(new Document("_id", id.toString()),
                 new Document("$set", new Document("profileImageUrl", "https://example.com/old.png")));

@@ -1,6 +1,7 @@
 package com.kjh.member.profile.adapter.in.web;
 
 import com.kjh.member.common.adapter.in.web.ValidationException;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import java.util.Map;
@@ -35,8 +36,29 @@ final class ProfileWebMapper {
     }
 
     static Nickname initialNickname(Map<String, Object> body) {
-        allowOnly(body, Set.of("nickname"));
+        allowOnly(body, Set.of("nickname", "loginId"));
         return nickname(body.get("nickname"));
+    }
+
+    static Handle handle(String value) {
+        try {
+            return new Handle(value);
+        } catch (IllegalArgumentException exception) {
+            throw new ValidationException("handle", "회원 주소는 영문·숫자 4~20자 또는 회원 UUID로 입력해 주세요.");
+        }
+    }
+
+    // Social accounts have no loginId, so an absent or null loginId gives the account UUID as the handle.
+    static Handle initialHandle(UUID accountId, Map<String, Object> body) {
+        Object loginId = body.get("loginId");
+        if (loginId != null && !(loginId instanceof String)) {
+            throw new ValidationException("loginId", "로그인 아이디는 문자열 또는 null로 입력해 주세요.");
+        }
+        try {
+            return Handle.of(accountId, (String) loginId);
+        } catch (IllegalArgumentException exception) {
+            throw new ValidationException("loginId", exception.getMessage());
+        }
     }
 
     static ProfileChanges changes(Map<String, Object> body) {

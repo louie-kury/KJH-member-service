@@ -2,11 +2,13 @@ package com.kjh.member.profile.adapter.in.web;
 
 import com.kjh.member.common.adapter.in.web.SuccessResponse;
 import com.kjh.member.profile.adapter.in.web.docs.CreateProfileDocumentation;
+import com.kjh.member.profile.adapter.in.web.docs.GetMemberProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.GetProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.MemberStatusDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.NicknameAvailabilityDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.PatchProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.WithdrawProfileDocumentation;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
@@ -31,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Tag(
         name = "회원 프로필",
-        description = "본인 프로필 관리와 Auth 서비스 전용 프로필 API입니다."
+        description = "본인·다른 회원 프로필 조회, 본인 프로필 수정과 Auth 서비스 전용 프로필 API입니다."
 )
 public final class ProfileController {
 
@@ -55,6 +57,13 @@ public final class ProfileController {
         return new SuccessResponse(200, ProfileResponse.from(profiles.get(accountId)));
     }
 
+    // Spring matches the literal /api/members/me first, so "me" never reaches this handler.
+    @GetMapping("/api/members/{handle}")
+    @GetMemberProfileDocumentation
+    public SuccessResponse getByHandle(@PathVariable String handle) {
+        return new SuccessResponse(200, ProfileResponse.from(profiles.get(ProfileWebMapper.handle(handle))));
+    }
+
     @PatchMapping("/api/members/me")
     @PatchProfileDocumentation
     public SuccessResponse patch(
@@ -70,11 +79,12 @@ public final class ProfileController {
             @PathVariable String accountId, @RequestBody Map<String, Object> body) {
         UUID uuid = ProfileWebMapper.accountId(accountId);
         Nickname nickname = ProfileWebMapper.initialNickname(body);
-        if (!profiles.create(uuid, nickname)) {
+        Handle handle = ProfileWebMapper.initialHandle(uuid, body);
+        if (!profiles.create(uuid, handle, nickname)) {
             return ResponseEntity.noContent().build();
         }
         return ResponseEntity.status(201).body(new SuccessResponse(201,
-                new ProfileResponse(uuid, nickname.value(), null, null)));
+                new ProfileResponse(uuid, handle.value(), nickname.value(), null, null)));
     }
 
     @DeleteMapping("/api/internal/profiles/{accountId}")
