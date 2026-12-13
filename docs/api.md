@@ -1,6 +1,6 @@
 # Member API 계약
 
-이슈 #3의 프로필과 #7의 팔로우 API 계약이다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
+이슈 #3의 프로필과 #7의 팔로우 API 계약이며, #54에서 수정·팔로우 경로를 handle로 바꿨다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
 아래 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
 인증 없이 조회하는 OpenAPI·Swagger 문서와 접속 방법은 [README](../README.md#내-pc-swagger)를 참고한다.
 프로필 API의 요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
@@ -12,12 +12,12 @@
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
 | `GET /api/members/{handle}` | 로그인 사용자 | `200`, handle에 해당하는 회원 프로필 |
-| `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
-| `POST /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
-| `DELETE /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
-| `GET /api/members/{accountId}/followers` | 로그인 사용자 | `200`, 팔로워 목록·다음 커서 |
-| `GET /api/members/{accountId}/following` | 로그인 사용자 | `200`, 팔로잉 목록·다음 커서 |
-| `GET /api/members/{accountId}/follow-counts` | 로그인 사용자 | `200`, 팔로워·팔로잉 수 |
+| `PATCH /api/members/{handle}` | 로그인 사용자, 본인 handle만 | `200`, 수정 후 전체 프로필 |
+| `PUT /api/members/{handle}/following/{targetHandle}` | 로그인 사용자, 본인 handle만 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
+| `DELETE /api/members/{handle}/following/{targetHandle}` | 로그인 사용자, 본인 handle만 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
+| `GET /api/members/{handle}/followers` | 로그인 사용자 | `200`, 팔로워 목록·다음 커서 |
+| `GET /api/members/{handle}/following` | 로그인 사용자 | `200`, 팔로잉 목록·다음 커서 |
+| `GET /api/members/{handle}/follow-counts` | 로그인 사용자 | `200`, 팔로워·팔로잉 수 |
 | `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
 | `DELETE /api/internal/profiles/{accountId}` | Auth, `profiles:withdraw` | 정리 완료 시 최초·재요청 모두 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
@@ -62,6 +62,17 @@ handle은 다른 회원의 프로필·팔로우 API 경로에 쓰는 변경 불�
 - handle 도입 전에 생성된 프로필은 [백필](../scripts/handle-backfill/README.md) 전까지 handle이 없어 handle로 조회되지 않고, 프로필 응답의 `handle`은 `null`이다. 결정 배경은 [ADR 0003](adr/0003-member-handle.md)이다.
 - `GET /api/members/{handle}`은 대소문자를 무시해 찾는다. 형식이 맞지 않으면 `400 VALIDATION_FAILED`(`handle`),
   없거나 탈퇴한 회원이면 `404 MEMBER_NOT_FOUND`다. 경로 `me`는 본인 조회로 처리된다.
+
+### handle 경로와 본인 전용 API (#54)
+
+- 경로의 `{handle}`은 그 API가 다루는 회원이다. 본인 handle은 `GET /api/members/me` 응답의 `handle`에서 얻는다.
+- `PATCH /api/members/{handle}`과 팔로우 `PUT`·`DELETE`는 본인 전용이다. 요청자는 검증된 내부 JWT의 `sub`로 정하고,
+  경로 handle의 회원이 요청자가 아니면 `403 FORBIDDEN`을 반환하며 데이터를 바꾸지 않는다.
+- 판정 순서는 handle 형식(`400`) → handle·targetHandle 존재(`404 MEMBER_NOT_FOUND`) → 본인 여부(`403`)다.
+  존재 여부는 `GET /api/members/{handle}`로 이미 공개되므로 `404`로 먼저 알린다.
+- 이전 경로 `PATCH /api/members/me`는 handle 형식 오류로 `400`, `POST /api/members/me/following/{accountId}`는 `403`이다.
+  하위 호환을 두지 않으므로 프런트엔드와 같은 시점에 배포한다.
+- 팔로우 저장 구조(UUID), 내부 API(`/api/internal/...`), Kafka 이벤트의 UUID는 바꾸지 않는다.
 
 ## 필드와 부분 수정
 
@@ -118,20 +129,22 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 `{"code":200,"data":{"following":false}}`다. `following`은 이번 요청의 변경 여부가 아니라
 요청 처리 후 대상 회원을 팔로우하는 상태를 나타낸다.
 
-`accountId`는 대상 회원의 Auth 계정 UUID다. 대소문자와 관계없이 하이픈을 포함한 표준 UUID 형식만 허용한다.
+`handle`은 요청자 본인, `targetHandle`은 상대 회원의 handle이다. 둘 다 대소문자를 무시해 찾는다.
 요청자는 검증된 내부 JWT의 `sub`로 결정한다. `X-Account-Id`, 쿼리·본문의 회원 ID는 사용하지 않는다.
 
-- `POST`는 요청자·대상 프로필이 모두 존재할 때 관계를 생성한다. 자기 자신은 팔로우할 수 없다.
+- `PUT`은 요청자·대상 프로필이 모두 존재할 때 관계를 생성한다. 자기 자신은 팔로우할 수 없다.
 - 이미 팔로우 중이면 기존 관계와 최초 생성 시각을 유지하고 `200`을 반환한다.
 - `DELETE`는 본인이 대상을 팔로우하는 관계만 삭제한다. 반대 방향과 다른 회원의 관계는 유지한다.
-- 이미 해제된 관계도 `200`이다. 삭제는 프로필 존재 여부를 검사하지 않는다.
+- 이미 해제된 관계도 `200`이다. 단, handle·targetHandle이 없거나 탈퇴한 회원이면 `404`다.
+  탈퇴 정리가 양방향 관계를 이미 지우므로 남는 관계는 없다.
 - 해제 후 다시 팔로우하면 새 관계와 생성 시각을 기록한다. 생성 시각은 MongoDB의 밀리초 정밀도다.
 
 | 조건 | 응답 |
 | --- | --- |
-| 잘못된 대상 UUID | `400 VALIDATION_FAILED`, `details[].field=accountId` |
+| 잘못된 handle 형식 | `400 VALIDATION_FAILED`, `details[].field=handle` 또는 `targetHandle` |
 | 자기 자신 팔로우 | `400 SELF_FOLLOW` |
-| 팔로우 시 요청자 또는 대상 프로필 부재 | `404 MEMBER_NOT_FOUND` |
+| handle 또는 targetHandle의 프로필 부재·탈퇴 | `404 MEMBER_NOT_FOUND` |
+| 경로 handle이 요청자 본인이 아님 | `403 FORBIDDEN` |
 | 내부 JWT 누락·중복·서명·만료·발급자·대상·주체 검증 실패 | `401 UNAUTHORIZED` |
 | 서비스 토큰 또는 허용되지 않은 경로·메서드 | `403 FORBIDDEN` |
 | 저장소 실패 | `503 SERVICE_UNAVAILABLE` |
@@ -165,8 +178,8 @@ Moderation은 사용자 신고를 접수하기 전에 Gateway를 거치지 않�
 
 ## 팔로워·팔로잉 조회 (#7)
 
-로그인한 사용자는 본인과 다른 회원의 목록·수를 조회할 수 있다. 경로의 `accountId`는 표준 UUID이며,
-존재하지 않는 조회 대상 프로필은 `404 MEMBER_NOT_FOUND`다. 사용자·서비스 토큰 접근 구분은 변경 API와 같다.
+로그인한 사용자는 본인과 다른 회원의 목록·수를 조회할 수 있다. 경로의 `handle`은 조회 대상 회원이며,
+형식 오류는 `400 VALIDATION_FAILED`(`handle`), 없거나 탈퇴한 회원은 `404 MEMBER_NOT_FOUND`다. 사용자·서비스 토큰 접근 구분은 변경 API와 같다.
 
 목록은 `limit`과 `cursor` 쿼리를 받는다. `limit`은 기본 20, 최소 1, 최대 100이다.
 `cursor`는 첫 요청에서 생략하고 다음 요청에서 직전 응답의 `nextCursor`를 그대로 전달한다.
@@ -180,6 +193,7 @@ Moderation은 사용자 신고를 접수하기 전에 Gateway를 거치지 않�
     "items": [
       {
         "accountId": "550e8400-e29b-41d4-a716-446655440000",
+        "handle": "chocolover",
         "createdAt": "2026-12-07T00:00:00Z",
         "nickname": "초코보호자",
         "profileImageUrl": null
@@ -190,9 +204,9 @@ Moderation은 사용자 신고를 접수하기 전에 Gateway를 거치지 않�
 }
 ```
 
-`accountId`와 프로필 정보는 관계의 상대 회원 정보다. `createdAt`은 팔로워·팔로잉 양쪽 모두 해당 관계의 생성 시각이다.
+`accountId`, `handle`과 프로필 정보는 관계의 상대 회원 정보다. `handle`은 팔로우 API의 `targetHandle`로 쓴다. `createdAt`은 팔로워·팔로잉 양쪽 모두 해당 관계의 생성 시각이다.
 프로필은 한 페이지 단위로 일괄 조회하며 관계의 정렬 순서를 유지한다. `profileImageUrl`은 저장된 프로필 사진의 `fileUrl`이며 사진이 없으면 `null`이다.
-저장된 관계의 상대 프로필이 없더라도 관계를 삭제·제외하지 않으며 닉네임·이미지를 `null`로 반환한다.
+저장된 관계의 상대 프로필이 없더라도 관계를 삭제·제외하지 않으며 handle·닉네임·이미지를 `null`로 반환한다.
 탈퇴 관계 정리 정책을 새로 도입하지 않는다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다.
 
 - 허용 범위 밖 `limit`은 `400 INVALID_PAGE_SIZE`다. 숫자로 해석할 수 없는 값은 `400 VALIDATION_FAILED`다.
@@ -284,7 +298,7 @@ JJWT의 HMAC 키 길이에 따른 서명 알고리즘 선택과 호환되도록 
 | `iat` | 기존 Gateway 계약 유지 | 필수, 미래 시각 불가 | 필수, 미래 시각 불가 |
 | 유효기간 | 기존 Gateway 계약 유지 | `exp - iat`가 0초 초과 60초 이하 | `exp - iat`가 0초 초과 60초 이하 |
 | `scope` | 사용하지 않음 | 공백으로 구분한 문자열, 필요한 권한만 부여 | `member-status:read` |
-| 접근 | `GET`, `PATCH /api/members/me`, 팔로우 `POST`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회, `profiles:withdraw`는 탈퇴 정리 | 회원 상태 조회 |
+| 접근 | 프로필 `GET`·`PATCH`, 팔로우 `PUT`·`DELETE`, 목록·수 `GET` | `profiles:create`는 생성, `nicknames:read`는 중복 조회, `profiles:withdraw`는 탈퇴 정리 | 회원 상태 조회 |
 
 Gateway는 Auth 전용 서비스 자격을 검증한 뒤 서비스 토큰을 발급해야 한다.
 Moderation은 Gateway를 거치지 않고 자기 신원으로만 토큰을 서명한다. `iss=moderation-service`이면 `sub`도 `moderation-service`여야 하며, 사용자·Auth 토큰은 받지 않는다.
@@ -315,9 +329,9 @@ Auth와 같은 `code`, `errorCode`, `message` 형식을 사용하며 필드 검�
 | `400` | `EMPTY_PATCH` | 수정할 항목을 한 개 이상 입력해 주세요. |
 | `400` | `INVALID_PROFILE_MEDIA` | 사용할 수 없는 프로필 사진입니다. |
 | `401` | `UNAUTHORIZED` | 요청 인증 정보가 없거나 유효하지 않습니다. 인증 정보를 확인한 뒤 다시 요청해 주세요. |
-| `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. |
+| `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. 본인 전용 API에 다른 회원의 handle을 넣으면 "본인 회원 주소로만 요청할 수 있습니다."다. |
 | `404` | `PROFILE_NOT_FOUND` | 프로필을 찾을 수 없습니다. |
-| `404` | `MEMBER_NOT_FOUND` | 회원 상태 조회에서 프로필과 탈퇴 표식이 모두 없다. 팔로우에서는 본인 또는 대상의 프로필이 없다. |
+| `404` | `MEMBER_NOT_FOUND` | 회원 상태 조회에서 프로필과 탈퇴 표식이 모두 없다. handle 경로 API에서는 handle 또는 targetHandle의 프로필이 없다. |
 | `409` | `NICKNAME_ALREADY_EXISTS` | 이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요. |
 | `503` | `SERVICE_UNAVAILABLE` | 일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요. |
 | `500` | `INTERNAL_SERVER_ERROR` | 예상하지 못한 서버 오류이며 잠시 후 재시도를 안내한다. |
