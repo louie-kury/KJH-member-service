@@ -46,7 +46,7 @@ public final class FollowService implements ManageFollowUseCase {
         return follow(followerId, targetOf(followerId, handle, targetHandle));
     }
 
-    public boolean follow(UUID followerId, UUID followingId) {
+    boolean follow(UUID followerId, UUID followingId) {
         Follow follow = new Follow(followerId, followingId, clock.instant());
         requireMembers(followerId, followingId);
         // Each request confirms or removes only the pending generation it rechecked.
@@ -108,7 +108,7 @@ public final class FollowService implements ManageFollowUseCase {
         return unfollow(followerId, targetOf(followerId, handle, targetHandle));
     }
 
-    public boolean unfollow(UUID followerId, UUID followingId) {
+    boolean unfollow(UUID followerId, UUID followingId) {
         Objects.requireNonNull(followerId, "followerId");
         Objects.requireNonNull(followingId, "followingId");
         return transactions.execute(() -> {

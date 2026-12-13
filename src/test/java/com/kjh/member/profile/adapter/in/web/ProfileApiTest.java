@@ -119,7 +119,8 @@ class ProfileApiTest {
 
     @Test
     void distinguishesOmittedFieldsAndExplicitNull() throws Exception {
-        when(profiles.update(eq(accountId), eq(HANDLE), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
+        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+                .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
         mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":null}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.nickname").value("Hello"));
         verify(profiles).update(accountId, HANDLE, new ProfileChanges(null, true, null, false, null));
@@ -127,16 +128,19 @@ class ProfileApiTest {
 
     @Test
     void acceptsIndividualNicknamePhotoLinkAndPhotoReset() throws Exception {
-        when(profiles.update(eq(accountId), eq(HANDLE), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
+        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+                .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
         mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isOk());
         verify(profiles).update(accountId, HANDLE, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"profileMediaId\":null}"))
+        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"profileMediaId\":null}"))
                 .andExpect(status().isOk());
         verify(profiles).update(accountId, HANDLE, new ProfileChanges(null, false, null, true, null));
         UUID mediaId = UUID.randomUUID();
         ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId + "/file");
-        when(profiles.update(eq(accountId), eq(HANDLE), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, photo));
+        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+                .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, photo));
         mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"profileMediaId\":\"" + mediaId + "\"}"))
                 .andExpect(status().isOk())
@@ -192,7 +196,8 @@ class ProfileApiTest {
 
     @Test
     void acceptsOneHundredUnicodeCodePointsAndEmptyStatus() throws Exception {
-        when(profiles.update(eq(accountId), eq(HANDLE), any())).thenReturn(new Profile(accountId, accountId.toString(), "Hello", "", null));
+        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+                .thenReturn(new Profile(accountId, accountId.toString(), "Hello", "", null));
         for (String message : new String[] {"", "😀".repeat(100)}) {
             mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"statusMessage\":\"" + message + "\"}"))

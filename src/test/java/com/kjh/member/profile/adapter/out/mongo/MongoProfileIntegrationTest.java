@@ -275,13 +275,14 @@ class MongoProfileIntegrationTest {
                 adapter, MEDIA, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
         assertTrue(service.create(id, Handle.of(id, null), new Nickname("Hello")));
         assertFalse(service.create(id, Handle.of(id, null), new Nickname("Hello")));
+        Handle handle = new Handle(id.toString());
         var executor = Executors.newFixedThreadPool(2);
         try {
             // A double-submitted PATCH conflicts inside the transaction; the retry must hide it instead of answering 503.
             List<Callable<Profile>> patches = new ArrayList<>();
             for (int i = 0; i < 2; i++) {
                 String message = "status-" + i;
-                patches.add(() -> service.update(id, new ProfileChanges(null, true, message, false, null)));
+                patches.add(() -> service.update(id, handle, new ProfileChanges(null, true, message, false, null)));
             }
             for (var result : executor.invokeAll(patches)) {
                 result.get();
@@ -289,7 +290,8 @@ class MongoProfileIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
-        service.update(id, new ProfileChanges(null, true, adapter.find(id).orElseThrow().statusMessage(), false, null));
+        service.update(id, handle,
+                new ProfileChanges(null, true, adapter.find(id).orElseThrow().statusMessage(), false, null));
 
         var types = outbox.findUnpublished(10, Set.of()).stream().map(OutboxEvent::eventType).toList();
         assertEquals("member.profile.created", types.get(0));

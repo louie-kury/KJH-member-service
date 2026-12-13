@@ -298,12 +298,15 @@ class MongoFollowIntegrationTest {
         doReturn(Optional.of(beforeWithdrawal))
                 .doThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE))
                 .when(lookups).find(withdrawn);
+        // The withdrawal already released the handle; the request resolved it before that.
+        doReturn(Optional.of(beforeWithdrawal)).when(lookups).findByHandle(handleOf(withdrawn));
         FollowStorePort store = spy(adapter);
         doThrow(new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE))
                 .when(store).deletePending(eq(follower), eq(withdrawn), any());
         Instant now = Instant.now();
         var service = new FollowService(store, lookups, outbox, transactions);
-        assertThrows(ProfileException.class, () -> service.follow(follower, withdrawn));
+        assertThrows(ProfileException.class,
+                () -> service.follow(follower, handleOf(follower), handleOf(withdrawn)));
 
         // 4. After recovery the pair is invisible and carries the TTL expiry, so Mongo removes it without retries.
         Document pending = mongo.getCollection("follows").find().first();
@@ -373,7 +376,8 @@ class MongoFollowIntegrationTest {
 
         // 4. A tries to confirm with its own token and must not confirm B's pair.
         var exception = assertThrows(FollowException.class,
-                () -> new FollowService(storeA, profiles, outbox, transactions).follow(follower, withdrawn));
+                () -> new FollowService(storeA, profiles, outbox, transactions)
+                        .follow(follower, handleOf(follower), handleOf(withdrawn)));
         assertEquals(FollowException.Reason.SERVICE_UNAVAILABLE, exception.reason());
         assertEquals(0, adapter.count(withdrawn, FollowDirection.FOLLOWERS));
         assertEquals(0, adapter.count(follower, FollowDirection.FOLLOWING));
@@ -575,10 +579,12 @@ class MongoFollowIntegrationTest {
         var follows = new FollowService(adapter, profiles, outbox, transactions);
         var withdrawals = new WithdrawalService(profiles, adapter, outbox, transactions);
 
-        assertTrue(follows.follow(follower, following));
-        assertFalse(follows.follow(follower, following));
-        assertTrue(follows.unfollow(follower, following));
-        assertFalse(follows.unfollow(follower, following));
+        Handle mine = handleOf(follower);
+        Handle target = handleOf(following);
+        assertTrue(follows.follow(follower, mine, target));
+        assertFalse(follows.follow(follower, mine, target));
+        assertTrue(follows.unfollow(follower, mine, target));
+        assertFalse(follows.unfollow(follower, mine, target));
         withdrawals.withdraw(following);
         withdrawals.withdraw(following);
 
@@ -602,7 +608,8 @@ class MongoFollowIntegrationTest {
         doThrow(new IllegalStateException("outbox down")).when(failingOutbox).append(any());
 
         assertThrows(IllegalStateException.class,
-                () -> new FollowService(adapter, profiles, failingOutbox, transactions).unfollow(follower, following));
+                () -> new FollowService(adapter, profiles, failingOutbox, transactions)
+                        .unfollow(follower, handleOf(follower), handleOf(following)));
         assertEquals(1, adapter.count(follower, FollowDirection.FOLLOWING));
         assertThrows(IllegalStateException.class,
                 () -> new WithdrawalService(profiles, adapter, failingOutbox, transactions).withdraw(following));
@@ -612,5 +619,9 @@ class MongoFollowIntegrationTest {
 
     private static Follow relationship() {
         return new Follow(UUID.randomUUID(), UUID.randomUUID(), Instant.parse("2026-12-07T00:00:00Z"));
+    }
+
+    private static Handle handleOf(UUID accountId) {
+        return new Handle(accountId.toString());
     }
 }
