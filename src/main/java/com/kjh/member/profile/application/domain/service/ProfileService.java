@@ -3,6 +3,7 @@ package com.kjh.member.profile.application.domain.service;
 import com.kjh.member.common.StoreTransactions;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
@@ -47,12 +48,12 @@ public final class ProfileService
     }
 
     @Override
-    public boolean create(UUID accountId, Nickname nickname) {
+    public boolean create(UUID accountId, Handle handle, Nickname nickname) {
         return transactions.execute(() -> {
-            boolean created = profiles.createIfAbsent(accountId, nickname);
+            boolean created = profiles.createIfAbsent(accountId, handle, nickname);
             if (created) {
                 outbox.append(snapshotEvent("member.profile.created",
-                        new Profile(accountId, nickname.value(), null, null)));
+                        new Profile(accountId, handle.value(), nickname.value(), null, null)));
             }
             return created;
         });
@@ -61,6 +62,12 @@ public final class ProfileService
     @Override
     public Profile get(UUID accountId) {
         return profiles.find(accountId).orElseThrow(ProfileService::notFound);
+    }
+
+    @Override
+    public Profile get(Handle handle) {
+        return profiles.findByHandle(handle)
+                .orElseThrow(() -> new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
     }
 
     @Override

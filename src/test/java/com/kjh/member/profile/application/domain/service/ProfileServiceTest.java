@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.kjh.member.common.StoreTransactions;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
@@ -46,8 +47,8 @@ class ProfileServiceTest {
     @Test
     void newProfileRecordsCreatedSnapshot() {
         Nickname nickname = new Nickname("철수");
-        when(profiles.createIfAbsent(accountId, nickname)).thenReturn(true);
-        service.create(accountId, nickname);
+        when(profiles.createIfAbsent(accountId, Handle.of(accountId, null), nickname)).thenReturn(true);
+        service.create(accountId, Handle.of(accountId, null), nickname);
         assertEvent("member.profile.created", snapshot("철수", null));
     }
 
@@ -62,23 +63,23 @@ class ProfileServiceTest {
     @Test
     void existingProfileRecordsNoEvent() {
         Nickname nickname = new Nickname("철수");
-        when(profiles.createIfAbsent(accountId, nickname)).thenReturn(false);
-        service.create(accountId, nickname);
+        when(profiles.createIfAbsent(accountId, Handle.of(accountId, null), nickname)).thenReturn(false);
+        service.create(accountId, Handle.of(accountId, null), nickname);
         verify(outbox, never()).append(any());
     }
 
     @Test
     void changedProfileRecordsUpdatedSnapshot() {
-        when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, "철수", "안녕", null)));
+        when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, accountId.toString(), "철수", "안녕", null)));
         when(profiles.update(accountId, changes, null))
-                .thenReturn(Optional.of(new Profile(accountId, "철수", "반가워", null)));
+                .thenReturn(Optional.of(new Profile(accountId, accountId.toString(), "철수", "반가워", null)));
         service.update(accountId, changes);
         assertEvent("member.profile.updated", snapshot("철수", "반가워"));
     }
 
     @Test
     void unchangedProfileRecordsNoEvent() {
-        Profile same = new Profile(accountId, "철수", "안녕", null);
+        Profile same = new Profile(accountId, accountId.toString(), "철수", "안녕", null);
         when(profiles.find(accountId)).thenReturn(Optional.of(same));
         when(profiles.update(accountId, changes, null)).thenReturn(Optional.of(same));
         service.update(accountId, changes);
@@ -91,9 +92,9 @@ class ProfileServiceTest {
         ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId);
         ProfileChanges link = new ProfileChanges(null, false, null, true, mediaId);
         when(media.link(accountId, mediaId)).thenReturn(photo);
-        when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, "철수", null, null)));
+        when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, accountId.toString(), "철수", null, null)));
         when(profiles.update(accountId, link, photo))
-                .thenReturn(Optional.of(new Profile(accountId, "철수", null, photo)));
+                .thenReturn(Optional.of(new Profile(accountId, accountId.toString(), "철수", null, photo)));
         service.update(accountId, link);
         var order = inOrder(media, profiles);
         order.verify(media).link(accountId, mediaId);
@@ -118,7 +119,7 @@ class ProfileServiceTest {
     @Test
     void removingPhotoSkipsMediaService() {
         ProfileChanges remove = new ProfileChanges(null, false, null, true, null);
-        Profile same = new Profile(accountId, "철수", null, null);
+        Profile same = new Profile(accountId, accountId.toString(), "철수", null, null);
         when(profiles.find(accountId)).thenReturn(Optional.of(same));
         when(profiles.update(eq(accountId), eq(remove), eq(null))).thenReturn(Optional.of(same));
         service.update(accountId, remove);

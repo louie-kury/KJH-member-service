@@ -117,10 +117,10 @@ class FollowServiceTest {
 
     @Test
     void removesRelationshipCreatedWhileTargetWasWithdrawing() {
-        Profile follower = new Profile(followerId, "Follower", null, null);
+        Profile follower = new Profile(followerId, followerId.toString(), "Follower", null, null);
         when(profiles.find(followerId)).thenReturn(Optional.of(follower));
         when(profiles.find(followingId))
-                .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)), Optional.empty());
+                .thenReturn(Optional.of(new Profile(followingId, followingId.toString(), "Target", null, null)), Optional.empty());
         when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
         var exception = assertThrows(FollowException.class, () -> service.follow(followerId, followingId));
         assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, exception.reason());
@@ -131,9 +131,9 @@ class FollowServiceTest {
     @Test
     void removesNewRelationshipWhenRecheckLookupFails() {
         ProfileException outage = new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE);
-        when(profiles.find(followerId)).thenReturn(Optional.of(new Profile(followerId, "Follower", null, null)));
+        when(profiles.find(followerId)).thenReturn(Optional.of(new Profile(followerId, followerId.toString(), "Follower", null, null)));
         when(profiles.find(followingId))
-                .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)))
+                .thenReturn(Optional.of(new Profile(followingId, followingId.toString(), "Target", null, null)))
                 .thenThrow(outage);
         when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
         assertSame(outage, assertThrows(ProfileException.class, () -> service.follow(followerId, followingId)));
@@ -145,9 +145,9 @@ class FollowServiceTest {
     void keepsRecheckFailureWhenCleanupAlsoFails() {
         ProfileException outage = new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE);
         FollowException cleanupFailure = new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE);
-        when(profiles.find(followerId)).thenReturn(Optional.of(new Profile(followerId, "Follower", null, null)));
+        when(profiles.find(followerId)).thenReturn(Optional.of(new Profile(followerId, followerId.toString(), "Follower", null, null)));
         when(profiles.find(followingId))
-                .thenReturn(Optional.of(new Profile(followingId, "Target", null, null)))
+                .thenReturn(Optional.of(new Profile(followingId, followingId.toString(), "Target", null, null)))
                 .thenThrow(outage);
         when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
         doThrow(cleanupFailure).when(follows).deletePending(eq(followerId), eq(followingId), any());
@@ -236,6 +236,6 @@ class FollowServiceTest {
     }
 
     private static Profile profile(UUID accountId) {
-        return new Profile(accountId, "Member", null, null);
+        return new Profile(accountId, accountId.toString(), "Member", null, null);
     }
 }

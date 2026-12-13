@@ -15,7 +15,8 @@ import java.lang.annotation.Target;
 @Operation(
         summary = "내 프로필 조회",
         description = """
-                로그인한 회원의 프로필을 조회합니다. 프로필이 없으면 404를 반환합니다.
+                로그인한 회원이 자기 프로필을 조회합니다. 프로필이 없으면 404를 반환합니다.
+                응답의 `handle`이 내 회원 주소입니다. 다른 회원은 `GET /api/members/{handle}`로 내 프로필을 조회합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")

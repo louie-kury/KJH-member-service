@@ -42,7 +42,16 @@ public final class ProfileSchemas {
                     description = "한글·영문·숫자 2~10자의 닉네임입니다.",
                     example = "초코보호자",
                     pattern = "[가-힣A-Za-z0-9]{2,10}"
-            ) String nickname) {}
+            ) String nickname,
+            @Schema(
+                    description = """
+                            일반 가입 계정의 로그인 아이디(영문·숫자 4~20자)입니다. 회원 주소(handle)로 저장합니다.
+                            소셜 가입 계정은 생략하거나 null로 보내며, 이때 계정 UUID를 회원 주소로 사용합니다.
+                            """,
+                    example = "caregiver01",
+                    pattern = "[A-Za-z0-9]{4,20}",
+                    types = {"string", "null"}
+            ) String loginId) {}
 
     @Schema(
             name = "PatchProfileRequest",

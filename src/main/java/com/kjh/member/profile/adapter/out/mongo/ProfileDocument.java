@@ -9,11 +9,11 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 @Document("profiles")
 record ProfileDocument(
-        @Id String id, String nickname, String nicknameKey, String statusMessage, Media profileMedia,
-        Instant withdrawnAt) {
+        @Id String id, String handle, String handleKey, String nickname, String nicknameKey,
+        String statusMessage, Media profileMedia, Instant withdrawnAt) {
 
     Profile toProfile() {
-        return new Profile(UUID.fromString(id), nickname, statusMessage,
+        return new Profile(UUID.fromString(id), handle, nickname, statusMessage,
                 profileMedia == null ? null : profileMedia.toProfileMedia());
     }
 
