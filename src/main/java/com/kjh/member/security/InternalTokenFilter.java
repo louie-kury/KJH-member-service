@@ -67,10 +67,11 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
                     && path.matches("/api/members/[^/;]+(/(followers|following|follow-counts))?")) {
                 return true;
             }
-            if (path.matches("/api/members/me/following/[^/;]+")) {
-                return "POST".equals(request.getMethod()) || "DELETE".equals(request.getMethod());
+            // The services reject a path handle that is not the caller's own.
+            if (path.matches("/api/members/[^/;]+/following/[^/;]+")) {
+                return "PUT".equals(request.getMethod()) || "DELETE".equals(request.getMethod());
             }
-            return path.equals("/api/members/me") && "PATCH".equals(request.getMethod());
+            return path.matches("/api/members/[^/;]+") && "PATCH".equals(request.getMethod());
         }
         if (path.matches("/api/internal/members/[^/;]+/status") && "GET".equals(request.getMethod())) {
             return identity.grants("moderation-service", "member-status:read");

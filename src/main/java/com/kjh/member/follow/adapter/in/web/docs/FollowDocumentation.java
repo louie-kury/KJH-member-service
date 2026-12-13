@@ -16,22 +16,33 @@ import java.lang.annotation.Target;
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
-        summary = "회원 팔로우",
+        summary = "회원 팔로우 (본인 전용)",
         description = """
-                로그인한 회원이 상대 회원을 팔로우합니다. 두 회원의 프로필이 필요하며, 자기 자신은 팔로우할 수 없습니다.
-                이미 팔로우 중이어도 성공합니다.
+                로그인한 회원(handle)이 상대 회원(targetHandle)을 팔로우합니다.
+                handle에는 본인 handle만 넣을 수 있고, 다른 회원의 handle이면 403 FORBIDDEN입니다.
+                자기 자신은 팔로우할 수 없습니다(400 SELF_FOLLOW). 없는 handle·targetHandle은 404 MEMBER_NOT_FOUND입니다.
+                멱등 요청입니다. 이미 팔로우 중이어도 다시 보내면 200과 following: true를 반환합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(
-        name = "accountId",
+        name = "handle",
         in = ParameterIn.PATH,
-        description = "팔로우할 회원의 UUID입니다.",
+        description = """
+                로그인한 회원 본인의 주소(handle)입니다. GET /api/members/me 응답의 handle 값을 그대로 넣습니다.
+                다른 회원의 handle이면 403 FORBIDDEN입니다.
+                """,
         required = true,
-        schema = @Schema(
-                type = "string",
-                format = "uuid"
-        )
+        example = "caregiver01",
+        schema = @Schema(type = "string")
+)
+@Parameter(
+        name = "targetHandle",
+        in = ParameterIn.PATH,
+        description = "상대 회원의 주소(handle)입니다. 프로필 조회나 팔로우 목록 응답의 handle 값을 넣습니다.",
+        required = true,
+        example = "doglover01",
+        schema = @Schema(type = "string")
 )
 @ApiResponse(
         responseCode = "200",
@@ -58,7 +69,7 @@ import java.lang.annotation.Target;
 )
 @ApiResponse(
         responseCode = "403",
-        ref = "#/components/responses/Forbidden"
+        ref = "#/components/responses/NotOwnHandle"
 )
 @ApiResponse(
         responseCode = "404",

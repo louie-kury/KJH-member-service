@@ -22,14 +22,15 @@ import java.lang.annotation.Target;
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(
-        name = "accountId",
+        name = "handle",
         in = ParameterIn.PATH,
-        description = "조회할 회원의 UUID입니다.",
+        description = """
+                조회할 회원의 주소(handle)입니다. 로그인 아이디 또는 계정 UUID이며 영문 대소문자를 구분하지 않습니다.
+                본인 목록은 GET /api/members/me 응답의 handle을 넣습니다.
+                """,
         required = true,
-        schema = @Schema(
-                type = "string",
-                format = "uuid"
-        )
+        example = "caregiver01",
+        schema = @Schema(type = "string")
 )
 @ApiResponse(
         responseCode = "200",

@@ -16,22 +16,33 @@ import java.lang.annotation.Target;
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
-        summary = "회원 언팔로우",
+        summary = "회원 언팔로우 (본인 전용)",
         description = """
-                로그인한 회원이 상대 회원의 팔로우를 취소합니다. 상대가 나를 팔로우하는 관계는 유지됩니다.
-                이미 취소했거나 상대 프로필이 없어도 성공합니다.
+                로그인한 회원(handle)이 상대 회원(targetHandle)의 팔로우를 취소합니다. 상대가 나를 팔로우하는 관계는 유지됩니다.
+                handle에는 본인 handle만 넣을 수 있고, 다른 회원의 handle이면 403 FORBIDDEN입니다.
+                없는 handle·targetHandle은 404 MEMBER_NOT_FOUND입니다.
+                멱등 요청입니다. 이미 취소했거나 팔로우한 적이 없어도 200과 following: false를 반환합니다.
                 """
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(
-        name = "accountId",
+        name = "handle",
         in = ParameterIn.PATH,
-        description = "팔로우를 취소할 회원의 UUID입니다.",
+        description = """
+                로그인한 회원 본인의 주소(handle)입니다. GET /api/members/me 응답의 handle 값을 그대로 넣습니다.
+                다른 회원의 handle이면 403 FORBIDDEN입니다.
+                """,
         required = true,
-        schema = @Schema(
-                type = "string",
-                format = "uuid"
-        )
+        example = "caregiver01",
+        schema = @Schema(type = "string")
+)
+@Parameter(
+        name = "targetHandle",
+        in = ParameterIn.PATH,
+        description = "팔로우를 취소할 회원의 주소(handle)입니다. 팔로잉 목록 응답의 handle 값을 넣습니다.",
+        required = true,
+        example = "doglover01",
+        schema = @Schema(type = "string")
 )
 @ApiResponse(
         responseCode = "200",
@@ -58,7 +69,11 @@ import java.lang.annotation.Target;
 )
 @ApiResponse(
         responseCode = "403",
-        ref = "#/components/responses/Forbidden"
+        ref = "#/components/responses/NotOwnHandle"
+)
+@ApiResponse(
+        responseCode = "404",
+        ref = "#/components/responses/MemberNotFound"
 )
 @ApiResponse(
         responseCode = "503",

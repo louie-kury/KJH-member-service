@@ -300,7 +300,7 @@ class MongoProfileIntegrationTest {
     void rejectedHttpRequestsPreserveMongoValues() throws Exception {
         UUID id = UUID.randomUUID();
         adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
-        String path = "/api/members/me";
+        String path = "/api/members/" + id;
         String body = "{\"statusMessage\":\"must not save\"}";
         mvc.perform(patch(path).servletPath(path).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isUnauthorized());
@@ -323,6 +323,17 @@ class MongoProfileIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Other\"}"))
                 .andExpect(status().isForbidden());
         assertEquals(1, mongo.getCollection("profiles").countDocuments());
+        UUID otherId = UUID.randomUUID();
+        adapter.createIfAbsent(otherId, Handle.of(otherId, null), new Nickname("Other"));
+        for (String target : new String[] {"/api/members/" + otherId, "/api/members/nobody01"}) {
+            mvc.perform(patch(target).servletPath(target)
+                            .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().is(target.endsWith("nobody01") ? 404 : 403));
+        }
+        assertEquals(new Profile(otherId, otherId.toString(), "Other", null, null),
+                adapter.find(otherId).orElseThrow());
+        assertEquals(new Profile(id, id.toString(), "Hello", null, null), adapter.find(id).orElseThrow());
         mvc.perform(patch(path).servletPath(path)
                         .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":\"saved\"}"))
@@ -338,7 +349,7 @@ class MongoProfileIntegrationTest {
         // Profiles saved before #49 may carry the removed URL field.
         mongo.getCollection("profiles").updateOne(new Document("_id", id.toString()),
                 new Document("$set", new Document("profileImageUrl", "https://example.com/old.png")));
-        String path = "/api/members/me";
+        String path = "/api/members/" + id;
         mvc.perform(patch(path).servletPath(path)
                         .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"profileMediaId\":\"" + mediaId + "\"}"))

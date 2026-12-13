@@ -23,6 +23,7 @@ import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
 import com.kjh.member.outbox.application.domain.model.OutboxEvent;
 import com.kjh.member.outbox.application.port.out.OutboxStorePort;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
@@ -58,6 +59,37 @@ class FollowServiceTest {
         order.verify(follows).createPending(eq(follow), any());
         order.verify(follows).confirm(eq(followerId), eq(followingId), any());
         assertFollowEvent("member.follow.followed");
+    }
+
+    @Test
+    void handleEntryPointsResolveOwnHandleAndTarget() {
+        existingProfiles();
+        Handle mine = handleOf(followerId);
+        Handle target = handleOf(followingId);
+        when(follows.createPending(eq(new Follow(followerId, followingId, NOW)), any())).thenReturn(true);
+        when(follows.confirm(eq(followerId), eq(followingId), any())).thenReturn(true);
+        when(follows.delete(followerId, followingId)).thenReturn(true);
+        assertTrue(service.follow(followerId, mine, target));
+        assertTrue(service.unfollow(followerId, mine, target));
+        verify(follows).delete(followerId, followingId);
+    }
+
+    @Test
+    void anotherMembersHandleIsForbiddenAndUnknownTargetIsNotFoundWithoutWrites() {
+        existingProfiles();
+        UUID otherId = UUID.randomUUID();
+        Handle other = handleOf(otherId);
+        Handle unknown = new Handle("nobody1");
+        when(profiles.findByHandle(unknown)).thenReturn(Optional.empty());
+        assertEquals(FollowException.Reason.FORBIDDEN, assertThrows(FollowException.class,
+                () -> service.follow(followerId, handleOf(followingId), other)).reason());
+        assertEquals(FollowException.Reason.FORBIDDEN, assertThrows(FollowException.class,
+                () -> service.unfollow(followerId, handleOf(followingId), other)).reason());
+        assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, assertThrows(FollowException.class,
+                () -> service.follow(followerId, handleOf(followerId), unknown)).reason());
+        assertEquals(FollowException.Reason.MEMBER_NOT_FOUND, assertThrows(FollowException.class,
+                () -> service.unfollow(followerId, unknown, handleOf(followingId))).reason());
+        verifyNoInteractions(follows, outbox);
     }
 
     @Test
@@ -233,6 +265,12 @@ class FollowServiceTest {
     private void existingProfiles() {
         when(profiles.find(followerId)).thenReturn(Optional.of(profile(followerId)));
         when(profiles.find(followingId)).thenReturn(Optional.of(profile(followingId)));
+        when(profiles.findByHandle(handleOf(followerId))).thenReturn(Optional.of(profile(followerId)));
+        when(profiles.findByHandle(handleOf(followingId))).thenReturn(Optional.of(profile(followingId)));
+    }
+
+    private static Handle handleOf(UUID accountId) {
+        return new Handle(accountId.toString());
     }
 
     private static Profile profile(UUID accountId) {

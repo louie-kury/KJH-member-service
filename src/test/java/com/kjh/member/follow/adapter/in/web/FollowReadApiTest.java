@@ -15,6 +15,7 @@ import com.kjh.member.follow.application.domain.model.FollowException;
 import com.kjh.member.follow.application.port.in.FollowCountsResult;
 import com.kjh.member.follow.application.port.in.FollowPageResult;
 import com.kjh.member.follow.application.port.in.ReadFollowUseCase;
+import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.security.InternalTokenVerifier;
 import io.jsonwebtoken.Jwts;
@@ -33,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
 class FollowReadApiTest {
 
     private static final String SECRET = "member-test-secret-for-hmac-32-bytes";
-    private final UUID owner = UUID.randomUUID();
+    private static final Handle OWNER = new Handle("owner1");
     private final ReadFollowUseCase follows = mock(ReadFollowUseCase.class);
     private MockMvc mvc;
 
@@ -47,32 +48,33 @@ class FollowReadApiTest {
 
     @Test
     void authenticatedUserCanReadAnotherMembersListWithDefaultLimitAndNullableFields() throws Exception {
-        when(follows.list(owner, FollowDirection.FOLLOWERS, 20, null)).thenReturn(new FollowPageResult(
-                List.of(new FollowPageResult.Member(UUID.randomUUID(), Instant.EPOCH, "Peer", null)), null));
+        when(follows.list(OWNER, FollowDirection.FOLLOWERS, 20, null)).thenReturn(new FollowPageResult(
+                List.of(new FollowPageResult.Member(UUID.randomUUID(), "peer01", Instant.EPOCH, "Peer", null)), null));
         String path = path("followers");
         mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.items[0].handle").value("peer01"))
                 .andExpect(jsonPath("$.data.items[0].nickname").value("Peer"))
                 .andExpect(jsonPath("$.data.items[0].profileImageUrl").isEmpty())
                 .andExpect(jsonPath("$.data.nextCursor").isEmpty());
-        verify(follows).list(owner, FollowDirection.FOLLOWERS, 20, null);
+        verify(follows).list(OWNER, FollowDirection.FOLLOWERS, 20, null);
     }
 
     @Test
     void passesFollowingDirectionExplicitLimitAndCursor() throws Exception {
-        when(follows.list(owner, FollowDirection.FOLLOWING, 100, "previous"))
+        when(follows.list(OWNER, FollowDirection.FOLLOWING, 100, "previous"))
                 .thenReturn(new FollowPageResult(List.of(), "next"));
         String path = path("following");
         mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken())
                         .param("limit", "100").param("cursor", "previous"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty())
                 .andExpect(jsonPath("$.data.nextCursor").value("next"));
-        verify(follows).list(owner, FollowDirection.FOLLOWING, 100, "previous");
+        verify(follows).list(OWNER, FollowDirection.FOLLOWING, 100, "previous");
     }
 
     @Test
     void returnsBothCountsIncludingZero() throws Exception {
-        when(follows.counts(owner)).thenReturn(new FollowCountsResult(0, 9));
+        when(follows.counts(OWNER)).thenReturn(new FollowCountsResult(0, 9));
         String path = path("follow-counts");
         mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.followersCount").value(0))
@@ -83,7 +85,7 @@ class FollowReadApiTest {
     void rejectsAnonymousInvalidDuplicateAndServiceTokensOnEveryReadRoute() throws Exception {
         for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
             String path = path(suffix);
-            mvc.perform(get(path).servletPath(path).header("X-Account-Id", owner))
+            mvc.perform(get(path).servletPath(path).header("X-Account-Id", UUID.randomUUID()))
                     .andExpect(status().isUnauthorized());
             mvc.perform(get(path).servletPath(path).header("X-Internal-Token", "bad"))
                     .andExpect(status().isUnauthorized());
@@ -96,11 +98,11 @@ class FollowReadApiTest {
     }
 
     @Test
-    void rejectsMalformedUuidLimitAndUnauthorizedMethodsAndPaths() throws Exception {
+    void rejectsMalformedHandleLimitAndUnauthorizedMethodsAndPaths() throws Exception {
         String path = path("followers");
         mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken()).param("limit", "abc"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
-        for (String invalid : new String[] {"not-a-uuid", "1-1-1-1-1"}) {
+        for (String invalid : new String[] {"abc", "a_b_c", "1-1-1-1-1"}) {
             String invalidPath = "/api/members/" + invalid + "/followers";
             mvc.perform(get(invalidPath).servletPath(invalidPath).header("X-Internal-Token", userToken()))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
@@ -108,7 +110,7 @@ class FollowReadApiTest {
         mvc.perform(post(path).servletPath(path).header("X-Internal-Token", userToken()))
                 .andExpect(status().isForbidden());
         for (String invalid : new String[] {path + "/extra", path + ";v=1",
-                "/api;v=1/members/" + owner + "/followers"}) {
+                "/api;v=1/members/" + OWNER.value() + "/followers"}) {
             mvc.perform(get(invalid).servletPath(invalid).header("X-Internal-Token", userToken()))
                     .andExpect(status().isForbidden());
         }
@@ -118,7 +120,7 @@ class FollowReadApiTest {
     @Test
     void mapsMissingMemberStorageAndPaginationFailures() throws Exception {
         String path = path("following");
-        when(follows.list(owner, FollowDirection.FOLLOWING, 20, null)).thenThrow(
+        when(follows.list(OWNER, FollowDirection.FOLLOWING, 20, null)).thenThrow(
                 new FollowException(FollowException.Reason.MEMBER_NOT_FOUND),
                 new FollowException(FollowException.Reason.SERVICE_UNAVAILABLE),
                 new FollowException(FollowException.Reason.INVALID_CURSOR),
@@ -130,7 +132,7 @@ class FollowReadApiTest {
     }
 
     private String path(String suffix) {
-        return "/api/members/" + owner + "/" + suffix;
+        return "/api/members/" + OWNER.value() + "/" + suffix;
     }
 
     private static String userToken() {

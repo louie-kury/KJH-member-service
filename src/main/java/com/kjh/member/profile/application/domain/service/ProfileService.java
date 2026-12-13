@@ -77,6 +77,14 @@ public final class ProfileService
     }
 
     @Override
+    public Profile update(UUID accountId, Handle handle, ProfileChanges changes) {
+        // Checked before linking media so another member's handle changes nothing.
+        if (!get(handle).accountId().equals(accountId)) {
+            throw new ProfileException(ProfileException.Reason.FORBIDDEN);
+        }
+        return update(accountId, changes);
+    }
+
     public Profile update(UUID accountId, ProfileChanges changes) {
         // The media call stays outside the transaction; if it fails nothing is stored and the old photo remains.
         UUID mediaId = changes.profileMediaId();

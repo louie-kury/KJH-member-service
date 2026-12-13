@@ -15,11 +15,16 @@ public record FollowPageResponse(List<Member> items,
 
     static FollowPageResponse from(FollowPageResult result) {
         return new FollowPageResponse(result.items().stream().map(member -> new Member(member.accountId(),
-                member.createdAt(), member.nickname(), member.profileImageUrl())).toList(), result.nextCursor());
+                member.handle(), member.createdAt(), member.nickname(), member.profileImageUrl())).toList(),
+                result.nextCursor());
     }
 
-    @Schema(requiredProperties = {"accountId", "createdAt", "nickname", "profileImageUrl"})
+    @Schema(requiredProperties = {"accountId", "handle", "createdAt", "nickname", "profileImageUrl"})
     public record Member(UUID accountId,
+            @Schema(
+                    description = "상대 회원 주소입니다. 팔로우 API 경로의 handle로 사용합니다. 프로필이 없으면 null입니다.",
+                    types = {"string", "null"}
+            ) String handle,
             @Schema(description = "팔로우한 시각입니다. UTC 기준입니다.") Instant createdAt,
             @Schema(
                     description = "상대 닉네임입니다. 프로필이 없으면 null입니다.",
