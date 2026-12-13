@@ -9,6 +9,7 @@ JDK 17과 Docker Compose가 필요합니다. Gradle Wrapper는 Gradle 8.14.3을 
 앱 실행에는 Gateway의 `gateway.auth.internal-token-secret`과 동일한 값을
 `INTERNAL_JWT_SECRET` 환경 변수로 지정해야 합니다. UTF-8 기준 32바이트 이상이어야 하며
 Base64 디코딩 없이 사용합니다. 설정이 없거나 짧으면 앱 기동을 거부합니다.
+미디어 서비스와만 공유하는 프로필 사진 연결 서명 키 `MEMBER_MEDIA_JWT_SECRET`도 같은 규칙으로 지정합니다.
 토큰과 실제 시크릿은 Git·로그·이슈에 기록하지 않습니다.
 
 ```powershell
@@ -22,7 +23,7 @@ $env:EUREKA_INSTANCE_HOSTNAME = 'localhost'
 .\gradlew.bat bootRun
 ```
 
-기본 HTTP 포트는 `8080`이며 `SERVER_PORT` 환경 변수로 바꿀 수 있습니다. MongoDB URI와 Kafka 주소는 `MEMBER_MONGODB_URI`, `KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 지정합니다. Eureka 주소는 `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`, 등록 호스트 이름은 `EUREKA_INSTANCE_HOSTNAME`으로 지정합니다. 다른 서비스의 주소 목록은 가져오지 않으며 Member 자체는 Eureka에 등록합니다.
+기본 HTTP 포트는 `8080`이며 `SERVER_PORT` 환경 변수로 바꿀 수 있습니다. MongoDB URI와 Kafka 주소는 `MEMBER_MONGODB_URI`, `KAFKA_BOOTSTRAP_SERVERS` 환경 변수로 지정합니다. Eureka 주소는 `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`, 등록 호스트 이름은 `EUREKA_INSTANCE_HOSTNAME`으로 지정합니다. Member는 Eureka에 등록하며, 프로필 사진 연결을 위해 미디어 서비스 주소를 Eureka에서 가져옵니다.
 
 앱 로그에서 `Started MemberApplication`과 MongoDB 드라이버의 `Monitor thread successfully connected`를 확인합니다. MongoDB 자체 연결은 별도 터미널에서 아래 명령으로 확인할 수 있습니다.
 
@@ -75,8 +76,8 @@ Auth 전용 생성·닉네임 조회는 Gateway 경유 시 `authServiceKey`, Mem
 서비스 내부 JWT를 사용합니다. 실제 토큰과 서비스 키는 공유 문서·스크린샷·로그에 남기지 않습니다.
 Swagger의 인증 입력은 페이지 메모리에서만 사용하며 공용 PC에서는 사용 후 페이지를 닫습니다.
 
-PATCH는 한 항목 이상을 보내야 합니다. 생략한 항목은 유지하며 상태 메시지·이미지는 `null`로
-비울 수 있습니다. 이미지 URL 문자열 설정은 아직 지원하지 않습니다.
+PATCH는 한 항목 이상을 보내야 합니다. 생략한 항목은 유지하며 상태 메시지·사진은 `null`로
+비울 수 있습니다. 사진 연결(`profileMediaId`)은 Eureka에 등록된 미디어 서비스가 필요합니다.
 문서·UI 추가는 기존 프로필·내부 API의 인증·권한을 해제하지 않습니다.
 
 ## 내 PC Eureka·Gateway 연동

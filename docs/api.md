@@ -31,7 +31,7 @@
     "accountId": "550e8400-e29b-41d4-a716-446655440000",
     "nickname": "초코보호자",
     "statusMessage": null,
-    "profileImageUrl": null
+    "profileMedia": null
   }
 }
 ```
@@ -42,7 +42,7 @@
 ## 생성과 재시도
 
 생성 요청은 `{"nickname":"초코보호자"}`이며 UUID는 경로에서 받는다.
-닉네임 외의 계정 정보는 Auth가 관리하며 상태 메시지와 이미지는 `null`로 생성한다.
+닉네임 외의 계정 정보는 Auth가 관리하며 상태 메시지와 사진은 `null`로 생성한다.
 
 - 최초 생성은 `201`과 생성한 프로필을 반환한다.
 - 이미 존재하는 UUID는 요청 닉네임이 달라도 기존 프로필을 보존하고 본문 없이 `204`를 반환한다.
@@ -56,9 +56,10 @@
 | --- | --- |
 | `nickname` | `[가-힣A-Za-z0-9]{2,10}`. `null` 불가. 대소문자 구분 없이 중복 판정, 표시에는 원문 보존 |
 | `statusMessage` | 문자열 또는 `null`. 최대 100 Unicode 코드 포인트. 빈 문자열 허용 |
-| `profileImageUrl` | 이번에는 조회와 명시적 `null` 초기화만 지원. 문자열 설정·업로드·교체는 후속 범위 |
+| `profileMediaId` | 하이픈을 포함한 UUID 문자열 또는 `null`. 미디어 서비스에 `MEMBER_PROFILE` 용도로 업로드한 사진. `null`은 사진 삭제 |
 
-PATCH는 위 필드 중 하나 이상을 받는다. 생략된 필드는 유지하며 `null`은 상태 메시지·이미지를 비운다.
+PATCH는 위 필드 중 하나 이상을 받는다. 생략된 필드는 유지하며 `null`은 상태 메시지·사진을 비운다.
+`profileImageUrl`은 더 이상 받지 않으며 보내면 `400 VALIDATION_FAILED`다.
 닉네임의 공백 제거 등 자동 보정은 하지 않는다. 본인의 닉네임을 대소문자만 바꾸는 수정은 허용한다.
 
 ```json
@@ -72,6 +73,30 @@ PATCH는 위 필드 중 하나 이상을 받는다. 생략된 필드는 유지�
 MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동시 수정은 각 변경을 보존한다.
 같은 필드를 동시에 수정하면 마지막으로 반영된 값이 남는다.
 빈 객체는 `400 EMPTY_PATCH`이며, 없는 프로필은 자동 생성하지 않고 `404`로 응답한다.
+
+### 프로필 사진 (#49)
+
+응답의 `profileMedia`는 미디어 명세의 `MediaRef`(`mediaId`, `fileName`, `contentType`, `fileSize`, `fileUrl`)이며 사진이 없으면 `null`이다.
+사진을 연결할 때 받은 값을 회원 문서에 저장하므로 조회는 미디어 서비스를 호출하지 않는다.
+
+`profileMediaId`에 UUID를 보내면 저장 전에 미디어 내부 API를 호출한다.
+
+1. Gateway를 거치지 않고 Eureka 서비스 이름으로 `PUT http://media-service/api/internal/member-profiles/{accountId}/photos/{mediaId}`를 호출한다.
+2. 미디어가 소유권·업로드 완료·`MEMBER_PROFILE` 사용처를 검사하고 `200`과 `MediaRef`를 반환하면 회원 문서에 저장하고 `member.profile.updated`를 기록한다.
+3. 미디어 호출이 실패하면 아무것도 저장하지 않으며 기존 사진을 유지한다.
+
+| 미디어 응답 | 회원 응답 |
+| --- | --- |
+| `401`·`403` (서비스 토큰 거부) | `500 INTERNAL_SERVER_ERROR`, 오류 로그 |
+| 그 밖의 `4xx` | `400 INVALID_PROFILE_MEDIA` |
+| `5xx`, 연결 2초·응답 3초 초과, 등록된 인스턴스 없음 | `503 SERVICE_UNAVAILABLE` |
+
+`null`로 삭제할 때는 미디어를 호출하지 않는다. 미디어는 이벤트를 받아 이전 사진을 차단한다.
+회원 저장이 실패해 확정되지 않은 연결 후보는 미디어가 보존하며 공개하지 않는다.
+
+미디어 호출 토큰은 회원 서비스가 직접 서명한다. 헤더는 `X-Internal-Token`이고, 미디어 서비스와만 공유하는 `MEMBER_MEDIA_JWT_SECRET`의 UTF-8 바이트로 HMAC 서명한다(Base64 디코딩 없음).
+키 길이로 알고리즘이 정해진다(32~47바이트 HS256, 48~63바이트 HS384, 64바이트 이상 HS512).
+클레임은 `iss`·`sub`=`member-service`, `aud`=`["media-service"]`, `scope`=`profile-photos:manage`, `iat`, `exp`(발급 후 60초), `jti`다.
 
 ## 팔로우·언팔로우 (#7)
 
@@ -153,7 +178,7 @@ Moderation은 사용자 신고를 접수하기 전에 Gateway를 거치지 않�
 ```
 
 `accountId`와 프로필 정보는 관계의 상대 회원 정보다. `createdAt`은 팔로워·팔로잉 양쪽 모두 해당 관계의 생성 시각이다.
-프로필은 한 페이지 단위로 일괄 조회하며 관계의 정렬 순서를 유지한다. 이미지가 없으면 `null`이다.
+프로필은 한 페이지 단위로 일괄 조회하며 관계의 정렬 순서를 유지한다. `profileImageUrl`은 저장된 프로필 사진의 `fileUrl`이며 사진이 없으면 `null`이다.
 저장된 관계의 상대 프로필이 없더라도 관계를 삭제·제외하지 않으며 닉네임·이미지를 `null`로 반환한다.
 탈퇴 관계 정리 정책을 새로 도입하지 않는다. 빈 목록은 `items: []`, 마지막 페이지는 `nextCursor: null`이다.
 
@@ -192,7 +217,7 @@ Member는 프로필·팔로우 상태가 바뀌면 Kafka 이벤트를 발행한�
 | --- | --- | --- |
 | `nickname` | string | 표시용 닉네임 원문 |
 | `statusMessage` | string 또는 `null` | 상태 메시지 |
-| `profileImageUrl` | string 또는 `null` | 프로필 이미지 URL |
+| `profileMediaId` | string 또는 `null` | 현재 프로필 사진의 미디어 UUID |
 
 ```json
 {
@@ -200,7 +225,7 @@ Member는 프로필·팔로우 상태가 바뀌면 Kafka 이벤트를 발행한�
   "eventType": "member.profile.updated",
   "aggregateUuid": "3f2a7c1d-8e4b-4a6f-9c2d-5b1e0a7d4c93",
   "occurredAt": "2026-12-10T04:40:19.529Z",
-  "payload": {"nickname": "루이", "statusMessage": "안녕하세요", "profileImageUrl": null}
+  "payload": {"nickname": "루이", "statusMessage": "안녕하세요", "profileMediaId": null}
 }
 ```
 
@@ -275,6 +300,7 @@ Auth와 같은 `code`, `errorCode`, `message` 형식을 사용하며 필드 검�
 | --- | --- | --- |
 | `400` | `VALIDATION_FAILED` | 잘못된 JSON·필수 입력 누락은 요청 본문·입력 형식 확인을 안내한다. 필드·UUID 검증 실패는 `details`에 수정할 필드와 이유를 제공한다. |
 | `400` | `EMPTY_PATCH` | 수정할 항목을 한 개 이상 입력해 주세요. |
+| `400` | `INVALID_PROFILE_MEDIA` | 사용할 수 없는 프로필 사진입니다. |
 | `401` | `UNAUTHORIZED` | 요청 인증 정보가 없거나 유효하지 않습니다. 인증 정보를 확인한 뒤 다시 요청해 주세요. |
 | `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. |
 | `404` | `PROFILE_NOT_FOUND` | 프로필을 찾을 수 없습니다. |

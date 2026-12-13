@@ -33,10 +33,12 @@ public class OpenApiConfiguration {
         badRequest.getContent().get("application/json")
                 .addExamples("fieldValidation", new Example().value(new ErrorResponse(
                         400, "VALIDATION_FAILED", "입력값을 확인해 주세요.",
-                        List.of(new ErrorResponse.FieldError("profileImageUrl",
-                                "이미지는 null로만 삭제할 수 있습니다.")))))
+                        List.of(new ErrorResponse.FieldError("profileMediaId",
+                                "사진 번호는 UUID 문자열 또는 null로 입력해 주세요.")))))
                 .addExamples("emptyPatch", new Example().value(new ErrorResponse(
                         400, "EMPTY_PATCH", "수정할 항목을 한 개 이상 입력해 주세요.", null)))
+                .addExamples("invalidProfileMedia", new Example().value(new ErrorResponse(
+                        400, "INVALID_PROFILE_MEDIA", "사용할 수 없는 프로필 사진입니다.", null)))
                 .addExamples("selfFollow", new Example().value(new ErrorResponse(
                         400, "SELF_FOLLOW", "자기 자신은 팔로우할 수 없습니다.", null)))
                 .addExamples("invalidPageSize", new Example().value(new ErrorResponse(

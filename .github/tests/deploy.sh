@@ -48,7 +48,7 @@ for scenario in success scp ssh compose; do
   HOME="$case_root/home" PATH="$work/bin:$PATH" MOCK_ROOT="$case_root" MOCK_FAILURE="$scenario" \
     EC2_HOST=example EC2_USER=ubuntu SSH_KEY=test KNOWN_HOSTS=test \
     DEPLOY_IMAGE=example/member@sha256:test COMPOSE_PROJECT_NAME=test DOCKER_NETWORK=test \
-    AUTH_KEYS_DIR='' INTERNAL_JWT_SECRET=test SPRING_PROFILES_ACTIVE=test \
+    AUTH_KEYS_DIR='' INTERNAL_JWT_SECRET=test MEMBER_MEDIA_JWT_SECRET=test SPRING_PROFILES_ACTIVE=test \
     MEMBER_MONGODB_URI=test KAFKA_BOOTSTRAP_SERVERS=test MEMBER_OUTBOX_RELAY_ENABLED=true \
     EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=test EUREKA_INSTANCE_HOSTNAME=test \
     bash "$work/deploy.sh" > "$case_root/log" 2>&1 || status=$?

@@ -61,7 +61,9 @@ public final class ProfileSchemas {
                     types = {"string", "null"}
             ) String statusMessage,
             @Schema(
-                    description = "생략하면 유지하고 null이면 삭제합니다. URL 설정은 지원하지 않습니다.",
-                    types = "null"
-            ) String profileImageUrl) {}
+                    description = "MEMBER_PROFILE 용도로 업로드한 미디어 UUID입니다. 생략하면 유지하고 null이면 삭제합니다.",
+                    example = "550e8400-e29b-41d4-a716-446655440000",
+                    types = {"string", "null"},
+                    format = "uuid"
+            ) String profileMediaId) {}
 }

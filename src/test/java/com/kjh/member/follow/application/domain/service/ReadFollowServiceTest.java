@@ -17,6 +17,7 @@ import com.kjh.member.follow.application.domain.model.FollowSlice;
 import com.kjh.member.follow.application.port.in.FollowCountsResult;
 import com.kjh.member.follow.application.port.out.FollowStorePort;
 import com.kjh.member.profile.application.domain.model.Profile;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Instant;
 import java.util.List;
@@ -107,7 +108,8 @@ class ReadFollowServiceTest {
     }
 
     private static Profile profile(UUID id) {
-        return new Profile(id, "Member", null, "https://example.com/avatar.png");
+        return new Profile(id, "Member", null, new ProfileMedia(UUID.randomUUID(), "a.png", "image/png", 10,
+                "https://example.com/avatar.png"));
     }
 
     private static Follow follow(UUID follower, UUID following) {

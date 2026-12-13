@@ -4,6 +4,7 @@ import com.kjh.member.profile.application.domain.model.MemberStatus;
 import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -24,7 +25,8 @@ public interface ProfileStorePort {
     // Loads existing profiles in one query; missing UUIDs are omitted, order is unspecified.
     List<Profile> findAll(Collection<UUID> accountIds);
 
-    Optional<Profile> update(UUID accountId, ProfileChanges changes);
+    // profileMedia is the linked media for changes.profileMediaId(), applied only when profileMediaPresent is set.
+    Optional<Profile> update(UUID accountId, ProfileChanges changes, ProfileMedia profileMedia);
 
     boolean nicknameExists(Nickname nickname);
 

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.kjh.member.common.StoreTransactions;
@@ -18,6 +19,8 @@ import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
+import com.kjh.member.profile.application.port.out.ProfileMediaPort;
 import com.kjh.member.profile.application.domain.service.ProfileService;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.security.InternalTokenVerifier;
@@ -50,6 +53,8 @@ import tools.jackson.databind.json.JsonMapper;
 class MongoProfileIntegrationTest {
 
     private static final String SECRET = "member-test-secret-for-hmac-32-bytes";
+    // Stands in for the media service: every requested photo links successfully.
+    private static final ProfileMediaPort MEDIA = (accountId, mediaId) -> photo(mediaId);
     private static MongoClient client;
     private static MongoTemplate mongo;
     private static MongoProfileAdapter adapter;
@@ -81,7 +86,8 @@ class MongoProfileIntegrationTest {
     void setUp() {
         mongo.getCollection("profiles").deleteMany(new Document());
         mongo.getCollection("outbox").deleteMany(new Document());
-        var service = new ProfileService(adapter, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
+        var service = new ProfileService(
+                adapter, MEDIA, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
         mvc = MockMvcBuilders.standaloneSetup(new ProfileController(service, service, accountId -> {
                     throw new UnsupportedOperationException();
                 }, service))
@@ -122,7 +128,7 @@ class MongoProfileIntegrationTest {
         UUID id = UUID.randomUUID();
         assertTrue(adapter.createIfAbsent(id, new Nickname("Hello")));
         assertTrue(adapter.createIfAbsent(UUID.randomUUID(), new Nickname("Other")));
-        adapter.update(id, new ProfileChanges(null, true, "keep", false));
+        adapter.update(id, new ProfileChanges(null, true, "keep", false, null), null);
         assertFalse(adapter.createIfAbsent(id, new Nickname("Other")));
         assertEquals(new Profile(id, "Hello", "keep", null), adapter.find(id).orElseThrow());
     }
@@ -138,26 +144,29 @@ class MongoProfileIntegrationTest {
                 () -> adapter.createIfAbsent(UUID.randomUUID(), new Nickname("HELLO")));
         assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, createConflict.reason());
         ProfileException updateConflict = assertThrows(ProfileException.class,
-                () -> adapter.update(second, new ProfileChanges(new Nickname("hello"), true, "must not save", true)));
+                () -> adapter.update(second,
+                        new ProfileChanges(new Nickname("hello"), true, "must not save", true, null), null));
         assertEquals(ProfileException.Reason.NICKNAME_ALREADY_EXISTS, updateConflict.reason());
         assertEquals(new Profile(second, "Other", null, null), adapter.find(second).orElseThrow());
-        assertEquals("HELLO", adapter.update(first, new ProfileChanges(new Nickname("HELLO"), false, null, false))
-                .orElseThrow().nickname());
+        assertEquals("HELLO", adapter.update(first,
+                new ProfileChanges(new Nickname("HELLO"), false, null, false, null), null).orElseThrow().nickname());
     }
 
     @Test
     void updatesOnlyIncludedFieldsAndAllowsNullReset() {
         UUID id = UUID.randomUUID();
         adapter.createIfAbsent(id, new Nickname("Hello"));
-        mongo.getCollection("profiles").updateOne(new Document("_id", id.toString()),
-                new Document("$set", new Document("profileImageUrl", "https://example.com/existing.png")));
-        Profile changed = adapter.update(id, new ProfileChanges(null, true, "hello", false)).orElseThrow();
-        assertEquals("https://example.com/existing.png", changed.profileImageUrl());
+        UUID mediaId = UUID.randomUUID();
+        adapter.update(id, new ProfileChanges(null, false, null, true, mediaId), photo(mediaId));
+        Profile changed = adapter.update(id, new ProfileChanges(null, true, "hello", false, null), null).orElseThrow();
+        assertEquals(photo(mediaId), changed.profileMedia());
+        assertEquals(photo(mediaId), adapter.find(id).orElseThrow().profileMedia());
         assertEquals("Hello", changed.nickname());
         assertEquals("hello", changed.statusMessage());
         assertEquals(new Profile(id, "Hello", null, null),
-                adapter.update(id, new ProfileChanges(null, true, null, true)).orElseThrow());
-        assertTrue(adapter.update(UUID.randomUUID(), new ProfileChanges(null, true, "hello", false)).isEmpty());
+                adapter.update(id, new ProfileChanges(null, true, null, true, null), null).orElseThrow());
+        assertTrue(adapter.update(UUID.randomUUID(),
+                new ProfileChanges(null, true, "hello", false, null), null).isEmpty());
     }
 
     @Test
@@ -207,8 +216,8 @@ class MongoProfileIntegrationTest {
         try {
             var results = executor.invokeAll(List.<Callable<Profile>>of(
                     () -> adapter.update(id,
-                            new ProfileChanges(new Nickname("Changed"), false, null, false)).orElseThrow(),
-                    () -> adapter.update(id, new ProfileChanges(null, true, "hello", false)).orElseThrow()));
+                            new ProfileChanges(new Nickname("Changed"), false, null, false, null), null).orElseThrow(),
+                    () -> adapter.update(id, new ProfileChanges(null, true, "hello", false, null), null).orElseThrow()));
             for (var result : results) {
                 result.get();
             }
@@ -221,7 +230,8 @@ class MongoProfileIntegrationTest {
     @Test
     void concurrentServicePatchesAllSucceedAndRecordOnlyRealChanges() throws Exception {
         UUID id = UUID.randomUUID();
-        var service = new ProfileService(adapter, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
+        var service = new ProfileService(
+                adapter, MEDIA, outbox, new StoreTransactions(mongo.getMongoDatabaseFactory()));
         assertTrue(service.create(id, new Nickname("Hello")));
         assertFalse(service.create(id, new Nickname("Hello")));
         var executor = Executors.newFixedThreadPool(2);
@@ -230,7 +240,7 @@ class MongoProfileIntegrationTest {
             List<Callable<Profile>> patches = new ArrayList<>();
             for (int i = 0; i < 2; i++) {
                 String message = "status-" + i;
-                patches.add(() -> service.update(id, new ProfileChanges(null, true, message, false)));
+                patches.add(() -> service.update(id, new ProfileChanges(null, true, message, false, null)));
             }
             for (var result : executor.invokeAll(patches)) {
                 result.get();
@@ -238,7 +248,7 @@ class MongoProfileIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
-        service.update(id, new ProfileChanges(null, true, adapter.find(id).orElseThrow().statusMessage(), false));
+        service.update(id, new ProfileChanges(null, true, adapter.find(id).orElseThrow().statusMessage(), false, null));
 
         var types = outbox.findUnpublished(10, Set.of()).stream().map(OutboxEvent::eventType).toList();
         assertEquals("member.profile.created", types.get(0));
@@ -277,6 +287,36 @@ class MongoProfileIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":\"saved\"}"))
                 .andExpect(status().isOk());
         assertEquals("saved", adapter.find(id).orElseThrow().statusMessage());
+    }
+
+    @Test
+    void linkedPhotoIsStoredAndPublishedThenClearedOnWithdrawal() throws Exception {
+        UUID id = UUID.randomUUID();
+        UUID mediaId = UUID.randomUUID();
+        adapter.createIfAbsent(id, new Nickname("Hello"));
+        // Profiles saved before #49 may carry the removed URL field.
+        mongo.getCollection("profiles").updateOne(new Document("_id", id.toString()),
+                new Document("$set", new Document("profileImageUrl", "https://example.com/old.png")));
+        String path = "/api/members/me";
+        mvc.perform(patch(path).servletPath(path)
+                        .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"profileMediaId\":\"" + mediaId + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profileMedia.fileUrl").value(photo(mediaId).fileUrl()));
+        assertEquals(photo(mediaId), adapter.find(id).orElseThrow().profileMedia());
+        var event = outbox.findUnpublished(10, Set.of()).get(0);
+        assertEquals("member.profile.updated", event.eventType());
+        assertEquals(mediaId.toString(), event.payload().get("profileMediaId"));
+
+        adapter.withdraw(id, Instant.parse("2026-12-11T00:00:00Z"));
+        Document stored = mongo.getCollection("profiles").find(new Document("_id", id.toString())).first();
+        assertFalse(stored.containsKey("profileMedia"));
+        assertFalse(stored.containsKey("profileImageUrl"));
+    }
+
+    private static ProfileMedia photo(UUID mediaId) {
+        return new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10,
+                "/media-service/api/media/" + mediaId + "/file");
     }
 
     private static String token(String subject, String audience, String secret, String scope) {
