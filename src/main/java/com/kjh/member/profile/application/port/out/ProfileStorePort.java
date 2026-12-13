@@ -21,6 +21,9 @@ public interface ProfileStorePort {
     Optional<Profile> find(UUID accountId);
 
     // Empty only when neither a profile nor a withdrawal tombstone exists.
+    // Matches the handle case-insensitively and skips withdrawn members.
+    Optional<Profile> findByHandle(Handle handle);
+
     Optional<MemberStatus> findStatus(UUID accountId);
 
     // Loads existing profiles in one query; missing UUIDs are omitted, order is unspecified.

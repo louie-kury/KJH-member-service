@@ -176,6 +176,21 @@ class MongoProfileIntegrationTest {
         assertFalse(tombstone.containsKey("handle") || tombstone.containsKey("handleKey"));
         assertTrue(adapter.createIfAbsent(joining, Handle.of(joining, "CAREGIVER01"), new Nickname("Other")));
         assertEquals("CAREGIVER01", adapter.find(joining).orElseThrow().handle());
+        assertEquals(joining, adapter.findByHandle(new Handle("caregiver01")).orElseThrow().accountId());
+    }
+
+    @Test
+    void findsByHandleIgnoringCaseAndSkipsWithdrawnMembers() {
+        UUID member = UUID.randomUUID();
+        UUID social = UUID.randomUUID();
+        adapter.createIfAbsent(member, Handle.of(member, "Caregiver01"), new Nickname("Hello"));
+        adapter.createIfAbsent(social, Handle.of(social, null), new Nickname("Other"));
+        assertEquals(member, adapter.findByHandle(new Handle("cAREGIVER01")).orElseThrow().accountId());
+        assertEquals(social, adapter.findByHandle(new Handle(social.toString().toUpperCase()))
+                .orElseThrow().accountId());
+        assertTrue(adapter.findByHandle(new Handle("nobody01")).isEmpty());
+        adapter.withdraw(member, java.time.Instant.parse("2026-12-13T00:00:00Z"));
+        assertTrue(adapter.findByHandle(new Handle("caregiver01")).isEmpty());
     }
 
     @Test

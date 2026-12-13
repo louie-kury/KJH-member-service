@@ -11,6 +11,7 @@
 | 메서드·경로 | 호출 주체 | 성공 |
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
+| `GET /api/members/{handle}` | 로그인 사용자 | `200`, handle에 해당하는 회원 프로필 |
 | `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
 | `POST /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
 | `DELETE /api/members/me/following/{accountId}` | 로그인 사용자 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
@@ -59,6 +60,8 @@ handle은 다른 회원의 프로필·팔로우 API 경로에 쓰는 변경 불�
 - Auth가 로그인 아이디를 대소문자 구분 없이 유일하게 관리하므로 handle도 소문자 키(`handleKey`)로 중복을 판정한다.
 - 탈퇴하면 Auth가 로그인 아이디를 해제하므로 handle도 지워 새 계정이 쓸 수 있게 한다.
 - handle 도입 전에 생성된 프로필은 백필 전까지 handle이 없다.
+- `GET /api/members/{handle}`은 대소문자를 무시해 찾는다. 형식이 맞지 않으면 `400 VALIDATION_FAILED`(`handle`),
+  없거나 탈퇴한 회원이면 `404 MEMBER_NOT_FOUND`다. 경로 `me`는 본인 조회로 처리된다.
 
 ## 필드와 부분 수정
 

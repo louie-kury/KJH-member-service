@@ -75,6 +75,16 @@ public class MongoProfileAdapter implements ProfileStorePort, InitializingBean {
     }
 
     @Override
+    public Optional<Profile> findByHandle(Handle handle) {
+        try {
+            Query query = Query.query(Criteria.where("handleKey").is(handle.key()).and("withdrawnAt").exists(false));
+            return Optional.ofNullable(mongo.findOne(query, ProfileDocument.class)).map(ProfileDocument::toProfile);
+        } catch (DataAccessException exception) {
+            throw unavailable(exception);
+        }
+    }
+
+    @Override
     public Optional<MemberStatus> findStatus(UUID accountId) {
         Query query = byId(accountId);
         query.fields().include("withdrawnAt");

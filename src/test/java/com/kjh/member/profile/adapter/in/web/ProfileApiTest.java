@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -73,6 +74,38 @@ class ProfileApiTest {
                 .andExpect(jsonPath("$.data.accountId").value(accountId.toString()))
                 .andExpect(jsonPath("$.data.nickname").value("초코보호자"));
         verify(profiles).get(accountId);
+    }
+
+    @Test
+    void getsOtherMemberProfileByHandle() throws Exception {
+        UUID other = UUID.randomUUID();
+        String path = "/api/members/Caregiver01";
+        when(profiles.get(new Handle("Caregiver01")))
+                .thenReturn(new Profile(other, "caregiver01", "초코보호자", null, null));
+        mvc.perform(user(get(path), path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountId").value(other.toString()))
+                .andExpect(jsonPath("$.data.handle").value("caregiver01"));
+
+        String social = "/api/members/" + other;
+        when(profiles.get(new Handle(other.toString()))).thenThrow(
+                new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
+        mvc.perform(user(get(social), social)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
+    }
+
+    @Test
+    void rejectsMalformedHandleAndServiceTokens() throws Exception {
+        for (String handle : new String[] {"abc", "has_underscore", "a".repeat(21)}) {
+            String path = "/api/members/" + handle;
+            mvc.perform(user(get(path), path)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.details[0].field").value("handle"));
+        }
+        String path = "/api/members/caregiver01";
+        mvc.perform(service(get(path), path, "profiles:create")).andExpect(status().isForbidden());
+        mvc.perform(get(path).servletPath(path)).andExpect(status().isUnauthorized());
+        mvc.perform(user(patch(path), path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        verify(profiles, never()).get(any(Handle.class));
     }
 
     @Test

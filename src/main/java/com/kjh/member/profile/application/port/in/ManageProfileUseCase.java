@@ -12,5 +12,7 @@ public interface ManageProfileUseCase {
 
     Profile get(UUID accountId);
 
+    Profile get(Handle handle);
+
     Profile update(UUID accountId, ProfileChanges changes);
 }

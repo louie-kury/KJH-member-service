@@ -65,6 +65,12 @@ public final class ProfileService
     }
 
     @Override
+    public Profile get(Handle handle) {
+        return profiles.findByHandle(handle)
+                .orElseThrow(() -> new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
+    }
+
+    @Override
     public MemberStatus status(UUID accountId) {
         return profiles.findStatus(accountId)
                 .orElseThrow(() -> new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));

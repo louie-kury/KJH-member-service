@@ -40,6 +40,14 @@ final class ProfileWebMapper {
         return nickname(body.get("nickname"));
     }
 
+    static Handle handle(String value) {
+        try {
+            return new Handle(value);
+        } catch (IllegalArgumentException exception) {
+            throw new ValidationException("handle", "회원 주소는 영문·숫자 4~20자 또는 회원 UUID로 입력해 주세요.");
+        }
+    }
+
     // Social accounts have no loginId, so an absent or null loginId gives the account UUID as the handle.
     static Handle initialHandle(UUID accountId, Map<String, Object> body) {
         Object loginId = body.get("loginId");
