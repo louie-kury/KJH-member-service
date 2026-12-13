@@ -39,8 +39,10 @@ public final class ReadFollowService implements ReadFollowUseCase {
         var items = slice.relationships().stream().map(follow -> {
             UUID id = otherMember(follow, direction);
             Profile profile = members.get(id);
+            // The follow API keeps its profileImageUrl field and fills it from the linked photo's fileUrl.
+            String imageUrl = profile == null || profile.profileMedia() == null ? null : profile.profileMedia().fileUrl();
             return new FollowPageResult.Member(id, follow.createdAt(),
-                    profile == null ? null : profile.nickname(), profile == null ? null : profile.profileImageUrl());
+                    profile == null ? null : profile.nickname(), imageUrl);
         }).toList();
         return new FollowPageResult(items, slice.nextCursor());
     }

@@ -3,6 +3,8 @@ package com.kjh.member.profile.application.domain.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -16,6 +18,8 @@ import com.kjh.member.profile.application.domain.model.Nickname;
 import com.kjh.member.profile.application.domain.model.Profile;
 import com.kjh.member.profile.application.domain.model.ProfileChanges;
 import com.kjh.member.profile.application.domain.model.ProfileException;
+import com.kjh.member.profile.application.domain.model.ProfileMedia;
+import com.kjh.member.profile.application.port.out.ProfileMediaPort;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
 import java.time.Instant;
@@ -32,11 +36,12 @@ class ProfileServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-10T00:00:00Z");
     private final ProfileStorePort profiles = mock(ProfileStorePort.class);
+    private final ProfileMediaPort media = mock(ProfileMediaPort.class);
     private final OutboxStorePort outbox = mock(OutboxStorePort.class);
-    private final ProfileService service = new ProfileService(profiles, outbox,
+    private final ProfileService service = new ProfileService(profiles, media, outbox,
             new StoreTransactions(TransactionOperations.withoutTransaction()), Clock.fixed(NOW, ZoneOffset.UTC));
     private final UUID accountId = UUID.randomUUID();
-    private final ProfileChanges changes = new ProfileChanges(null, true, "반가워", false);
+    private final ProfileChanges changes = new ProfileChanges(null, true, "반가워", false, null);
 
     @Test
     void newProfileRecordsCreatedSnapshot() {
@@ -65,7 +70,7 @@ class ProfileServiceTest {
     @Test
     void changedProfileRecordsUpdatedSnapshot() {
         when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, "철수", "안녕", null)));
-        when(profiles.update(accountId, changes))
+        when(profiles.update(accountId, changes, null))
                 .thenReturn(Optional.of(new Profile(accountId, "철수", "반가워", null)));
         service.update(accountId, changes);
         assertEvent("member.profile.updated", snapshot("철수", "반가워"));
@@ -75,9 +80,49 @@ class ProfileServiceTest {
     void unchangedProfileRecordsNoEvent() {
         Profile same = new Profile(accountId, "철수", "안녕", null);
         when(profiles.find(accountId)).thenReturn(Optional.of(same));
-        when(profiles.update(accountId, changes)).thenReturn(Optional.of(same));
+        when(profiles.update(accountId, changes, null)).thenReturn(Optional.of(same));
         service.update(accountId, changes);
         verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void linkedPhotoIsStoredAfterMediaLinkAndPublishedById() {
+        UUID mediaId = UUID.randomUUID();
+        ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId);
+        ProfileChanges link = new ProfileChanges(null, false, null, true, mediaId);
+        when(media.link(accountId, mediaId)).thenReturn(photo);
+        when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, "철수", null, null)));
+        when(profiles.update(accountId, link, photo))
+                .thenReturn(Optional.of(new Profile(accountId, "철수", null, photo)));
+        service.update(accountId, link);
+        var order = inOrder(media, profiles);
+        order.verify(media).link(accountId, mediaId);
+        order.verify(profiles).update(accountId, link, photo);
+        Map<String, Object> payload = snapshot("철수", null);
+        payload.put("profileMediaId", mediaId.toString());
+        assertEvent("member.profile.updated", payload);
+    }
+
+    @Test
+    void rejectedPhotoStoresNothing() {
+        UUID mediaId = UUID.randomUUID();
+        when(media.link(accountId, mediaId))
+                .thenThrow(new ProfileException(ProfileException.Reason.INVALID_PROFILE_MEDIA));
+        var error = assertThrows(ProfileException.class,
+                () -> service.update(accountId, new ProfileChanges(null, false, null, true, mediaId)));
+        assertEquals(ProfileException.Reason.INVALID_PROFILE_MEDIA, error.reason());
+        verify(profiles, never()).update(any(), any(), any());
+        verify(outbox, never()).append(any());
+    }
+
+    @Test
+    void removingPhotoSkipsMediaService() {
+        ProfileChanges remove = new ProfileChanges(null, false, null, true, null);
+        Profile same = new Profile(accountId, "철수", null, null);
+        when(profiles.find(accountId)).thenReturn(Optional.of(same));
+        when(profiles.update(eq(accountId), eq(remove), eq(null))).thenReturn(Optional.of(same));
+        service.update(accountId, remove);
+        verify(media, never()).link(any(), any());
     }
 
     private void assertEvent(String eventType, Map<String, Object> payload) {
@@ -94,7 +139,7 @@ class ProfileServiceTest {
         Map<String, Object> payload = new HashMap<>();
         payload.put("nickname", nickname);
         payload.put("statusMessage", statusMessage);
-        payload.put("profileImageUrl", null);
+        payload.put("profileMediaId", null);
         return payload;
     }
 }

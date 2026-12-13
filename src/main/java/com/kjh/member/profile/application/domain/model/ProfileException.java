@@ -3,7 +3,8 @@ package com.kjh.member.profile.application.domain.model;
 public final class ProfileException extends RuntimeException {
 
     public enum Reason {
-        PROFILE_NOT_FOUND, MEMBER_NOT_FOUND,NICKNAME_ALREADY_EXISTS, EMPTY_PATCH, SERVICE_UNAVAILABLE
+        PROFILE_NOT_FOUND, MEMBER_NOT_FOUND,NICKNAME_ALREADY_EXISTS, EMPTY_PATCH, INVALID_PROFILE_MEDIA,
+        SERVICE_UNAVAILABLE
     }
 
     private final Reason reason;

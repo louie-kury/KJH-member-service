@@ -2,6 +2,8 @@
 
 회원 프로필을 다룹니다. `INTERNAL_JWT_SECRET`은 같은 환경의 Gateway와 동일한 값으로 설정합니다. UTF-8 기준 32바이트 이상이며 Base64 디코딩 없이 사용합니다. 개발·운영 키는 분리합니다.
 
+`MEMBER_MEDIA_JWT_SECRET`은 같은 환경의 미디어 서비스와만 동일한 값으로 설정합니다. 프로필 사진 연결 토큰의 서명 키이며 Gateway 등 다른 서비스에는 넣지 않습니다. 형식 규칙은 `INTERNAL_JWT_SECRET`과 같고 두 키는 서로 다른 값을 씁니다.
+
 공통 절차는 [서비스별 배포 가이드](https://github.com/louie-kury/louie-kury-document/blob/dev/docs/deploy/서비스별-배포-가이드.md)에 있습니다.
 
 ## 이 서비스
