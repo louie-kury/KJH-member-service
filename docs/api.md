@@ -94,7 +94,8 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 `null`로 삭제할 때는 미디어를 호출하지 않는다. 미디어는 이벤트를 받아 이전 사진을 차단한다.
 회원 저장이 실패해 확정되지 않은 연결 후보는 미디어가 보존하며 공개하지 않는다.
 
-미디어 호출 토큰은 회원 서비스가 직접 서명한다. 헤더는 `X-Internal-Token`이고, `INTERNAL_JWT_SECRET`의 UTF-8 바이트로 HMAC 서명한다.
+미디어 호출 토큰은 회원 서비스가 직접 서명한다. 헤더는 `X-Internal-Token`이고, 미디어 서비스와만 공유하는 `MEMBER_MEDIA_JWT_SECRET`의 UTF-8 바이트로 HMAC 서명한다(Base64 디코딩 없음).
+키 길이로 알고리즘이 정해진다(32~47바이트 HS256, 48~63바이트 HS384, 64바이트 이상 HS512).
 클레임은 `iss`·`sub`=`member-service`, `aud`=`["media-service"]`, `scope`=`profile-photos:manage`, `iat`, `exp`(발급 후 60초), `jti`다.
 
 ## 팔로우·언팔로우 (#7)

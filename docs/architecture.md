@@ -159,7 +159,7 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
 - 회원 문서는 사진을 `profileMedia` 내장 문서(`mediaId`, `fileName`, `contentType`, `fileSize`, `fileUrl`)로 저장한다. 프로필 조회·팔로우 목록은 미디어 서비스를 호출하지 않는다.
 - `ProfileMediaPort`는 미디어 연결 준비를 맡고 `profile.adapter.out.media.MediaProfileAdapter`가 구현한다. Eureka의 `@LoadBalanced` `RestClient`로 `media-service`를 호출하며 연결 2초·응답 3초 제한을 둔다. 서비스 이름 조회를 위해 `eureka.client.fetch-registry`를 켠다.
 - `ProfileService.update`는 미디어 호출을 MongoDB 트랜잭션 밖에서 먼저 수행한다. 외부 호출 동안 트랜잭션을 열어 두지 않고, 호출이 실패하면 저장·이벤트 기록 없이 기존 사진을 유지한다.
-- 미디어 토큰은 `security.ServiceTokenIssuer`가 공유 시크릿으로 서명한다. 서명 형식은 Gateway `HmacInternalTokenIssuer`와 같다.
+- 미디어 토큰은 `security.ServiceTokenIssuer`가 미디어 서비스와만 공유하는 `MEMBER_MEDIA_JWT_SECRET`으로 서명한다. Gateway 등이 보유한 `INTERNAL_JWT_SECRET`과 분리해, 미디어가 사진 연결 토큰의 발급자를 회원 서비스로 확정할 수 있게 한다. 서명 형식은 Gateway `HmacInternalTokenIssuer`와 같다.
 - 탈퇴 정리는 `profileMedia`와 #49 이전 필드 `profileImageUrl`을 함께 제거한다. 기존 데이터 백필은 하지 않는다(#48).
 
 ## 보안 경계

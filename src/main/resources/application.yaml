@@ -42,3 +42,5 @@ member:
       enabled: ${MEMBER_OUTBOX_RELAY_ENABLED:false}
   security:
     internal-token-secret: ${INTERNAL_JWT_SECRET:}
+    # Shared only with media-service; signs profile photo link tokens.
+    media-token-secret: ${MEMBER_MEDIA_JWT_SECRET:}

@@ -9,6 +9,7 @@ JDK 17과 Docker Compose가 필요합니다. Gradle Wrapper는 Gradle 8.14.3을 
 앱 실행에는 Gateway의 `gateway.auth.internal-token-secret`과 동일한 값을
 `INTERNAL_JWT_SECRET` 환경 변수로 지정해야 합니다. UTF-8 기준 32바이트 이상이어야 하며
 Base64 디코딩 없이 사용합니다. 설정이 없거나 짧으면 앱 기동을 거부합니다.
+미디어 서비스와만 공유하는 프로필 사진 연결 서명 키 `MEMBER_MEDIA_JWT_SECRET`도 같은 규칙으로 지정합니다.
 토큰과 실제 시크릿은 Git·로그·이슈에 기록하지 않습니다.
 
 ```powershell

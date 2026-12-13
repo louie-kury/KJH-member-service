@@ -23,14 +23,14 @@ public final class ServiceTokenIssuer {
     private final Clock clock;
 
     @Autowired
-    public ServiceTokenIssuer(@Value("${member.security.internal-token-secret}") String secret) {
+    public ServiceTokenIssuer(@Value("${member.security.media-token-secret}") String secret) {
         this(secret, Clock.systemUTC());
     }
 
     ServiceTokenIssuer(String secret, Clock clock) {
         byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
         if (bytes.length < 32) {
-            throw new IllegalStateException("INTERNAL_JWT_SECRET은 UTF-8 기준 32바이트 이상이어야 합니다.");
+            throw new IllegalStateException("MEMBER_MEDIA_JWT_SECRET은 UTF-8 기준 32바이트 이상이어야 합니다.");
         }
         this.key = Keys.hmacShaKeyFor(bytes);
         this.clock = clock;

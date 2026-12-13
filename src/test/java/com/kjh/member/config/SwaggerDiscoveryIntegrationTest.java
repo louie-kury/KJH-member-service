@@ -29,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "member.security.internal-token-secret=member-test-secret-for-hmac-32-bytes",
+        "member.security.media-token-secret=member-media-test-secret-hmac-32-bytes",
         "spring.mongodb.uri=mongodb://127.0.0.1:1/member_swagger_test?serverSelectionTimeoutMS=100",
         "eureka.client.enabled=true",
         "eureka.instance.hostname=member-test.invalid",
