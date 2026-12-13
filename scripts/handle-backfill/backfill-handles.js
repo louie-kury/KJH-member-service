@@ -1,6 +1,7 @@
 // One-off backfill of profile handles for profiles created before #53. Usage: scripts/handle-backfill/README.md
 // Input: TSV from export-login-ids.sql (uuid, login_id; login_id is NULL for social accounts).
-// Dry run unless APPLY=true. Safe to rerun: it only touches active profiles that still have no handle.
+// Dry run unless APPLY=true. Safe to rerun: it only touches active profiles with no handle, or with a UUID
+// handle given while Member ran before Auth sent loginId (those switch to the loginId once).
 const fs = require('fs');
 
 const LOGIN_ID = /^[A-Za-z0-9]{4,20}$/;
@@ -22,8 +23,15 @@ for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
 const counts = { loginId: 0, social: 0, notInExport: 0, invalidLoginId: 0, duplicate: 0 };
 const skipped = [];
 const profiles = db.getCollection('profiles');
-const cursor = profiles.find({ handle: { $exists: false }, withdrawnAt: { $exists: false } }, { _id: 1 });
-for (const { _id: id } of cursor) {
+const pending = {
+  withdrawnAt: { $exists: false },
+  $or: [{ handle: { $exists: false } }, { $expr: { $eq: ['$handle', '$_id'] } }],
+};
+const cursor = profiles.find(pending, { _id: 1, handle: 1 });
+for (const { _id: id, handle: current } of cursor) {
+  if (current !== undefined && accounts.get(id) == null) {
+    continue; // social account (or missing from export) already holding its UUID handle
+  }
   if (!accounts.has(id)) {
     // Never guess: a password account missing from the export must not get a permanent UUID handle.
     counts.notInExport++;
@@ -39,7 +47,7 @@ for (const { _id: id } of cursor) {
   const handle = loginId ?? id;
   if (apply) {
     try {
-      profiles.updateOne({ _id: id, handle: { $exists: false }, withdrawnAt: { $exists: false } },
+      profiles.updateOne({ _id: id, ...pending },
         { $set: { handle, handleKey: handle.toLowerCase() } });
     } catch (error) {
       if (error.code !== 11000) throw error;

@@ -15,6 +15,7 @@
 - 다른 회원 프로필은 `GET /api/members/{handle}`로 조회한다. 본인 확인용 `GET /api/members/me`는 유지하고 응답에 `handle`을 넣는다.
 - 탈퇴하면 Auth가 로그인 아이디를 해제하므로 Member도 handle을 지운다.
 - 기존 프로필은 Auth 계정 목록을 추출해 한 번 백필한다(`scripts/handle-backfill`). 추출에 없는 계정은 추측하지 않고 건너뛴다.
+  Member 배포 후 Auth#88 배포 전에 가입한 일반 계정이 받은 UUID handle도 이때 로그인 아이디로 한 번 교체한다.
 - 팔로우·프로필 수정 API의 경로 전환은 #54에서 다룬다.
 
 ## 대안과 이유
