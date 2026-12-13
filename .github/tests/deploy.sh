@@ -39,9 +39,13 @@ MOCK
 cat > "$work/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 [[ "$MOCK_FAILURE" != compose ]] || exit 23
+if [[ "$1" == logs && "$MOCK_FAILURE" != kafka ]]; then
+  echo 'Member relay confirmed Kafka topics'
+fi
 MOCK
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/bin/sleep"
 chmod +x "$work/bin/"*
-for scenario in success scp ssh compose; do
+for scenario in success scp ssh compose kafka; do
   case_root="$work/$scenario"
   mkdir -p "$case_root/home"
   status=0
@@ -56,6 +60,7 @@ for scenario in success scp ssh compose; do
   [[ "$scenario" != scp ]] || expected=12
   [[ "$scenario" != ssh ]] || expected=24
   [[ "$scenario" != compose ]] || expected=23
+  [[ "$scenario" != kafka ]] || expected=1
   [[ "$status" == "$expected" ]] || { cat "$case_root/log"; exit 1; }
   [[ ! -e "$(cat "$case_root/remote-path")" ]] || { echo "정리 실패: $scenario"; exit 1; }
   echo "PASS: $scenario (종료 코드 $status, 원격 파일 삭제)"

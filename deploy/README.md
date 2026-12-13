@@ -38,7 +38,7 @@ docker compose --env-file .env -f deploy/service.yml up
 
 `.env` 는 커밋하지 않습니다. yml 에 `:-기본값` 이 있는 키는 `.env` 와 Actions 변수가 모두 없으면 그 기본값을 씁니다. `:?` 인 키는 값이 없으면 배포가 멈춥니다.
 
-`SPRING_PROFILES_ACTIVE`, `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`, `EUREKA_INSTANCE_HOSTNAME`, `KAFKA_BOOTSTRAP_SERVERS`는 Variables로 설정할 수 있습니다. `SPRING_PROFILES_ACTIVE`, `KAFKA_BOOTSTRAP_SERVERS`는 필수이며, Eureka 주소와 등록 호스트 이름의 기본값은 각각 `http://eureka:8761/eureka/`, `member-service`입니다. `EUREKA_INSTANCE_PREFER_IP_ADDRESS`는 별도로 전달하지 않으며 기본값 `false`를 사용합니다.
+`SPRING_PROFILES_ACTIVE`, `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`, `EUREKA_INSTANCE_HOSTNAME`, 개발용 `KAFKA_BOOTSTRAP_SERVERS`는 Variables로 설정할 수 있습니다. 운영 Kafka는 기본적으로 `172.31.39.32:9092`를 사용하며 `MEMBER_PROD_KAFKA_BOOTSTRAP_SERVERS` Variable로 변경할 수 있습니다. `SPRING_PROFILES_ACTIVE`는 필수이며, Eureka 주소와 등록 호스트 이름의 기본값은 각각 `http://eureka:8761/eureka/`, `member-service`입니다. `EUREKA_INSTANCE_PREFER_IP_ADDRESS`는 별도로 전달하지 않으며 기본값 `false`를 사용합니다.
 
 자격증명이 포함된 주소는 Secret으로 관리합니다. `MEMBER_MONGODB_URI`에는 계정·비밀번호·DB 이름을 포함한 전체 연결 URI를 저장하고, `INTERNAL_JWT_SECRET`도 Secret으로 관리합니다. 두 값은 배포 시 필수입니다. 개발 워크플로는 `secrets.INTERNAL_JWT_SECRET`을 컨테이너에 전달합니다. 개발·운영이 같은 DB를 사용하면 개발 환경의 수정·삭제도 운영 데이터에 반영됩니다.
 
