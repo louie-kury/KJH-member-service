@@ -84,14 +84,18 @@ class ProfileApiTest {
         String path = "/api/members/Caregiver01";
         when(profiles.get(new Handle("Caregiver01")))
                 .thenReturn(new Profile(other, "caregiver01", "초코보호자", null, null));
-        mvc.perform(user(get(path), path)).andExpect(status().isOk())
+        mvc.perform(get(path).servletPath(path).header("X-Account-Id", UUID.randomUUID()))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accountId").value(other.toString()))
-                .andExpect(jsonPath("$.data.handle").value("caregiver01"));
+                .andExpect(jsonPath("$.data.handle").value("caregiver01"))
+                .andExpect(jsonPath("$.data.email").doesNotExist())
+                .andExpect(jsonPath("$.data.password").doesNotExist());
+        mvc.perform(user(get(path), path)).andExpect(status().isOk());
 
         String social = "/api/members/" + other;
         when(profiles.get(new Handle(other.toString()))).thenThrow(
                 new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
-        mvc.perform(user(get(social), social)).andExpect(status().isNotFound())
+        mvc.perform(get(social).servletPath(social)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
     }
 
@@ -99,15 +103,28 @@ class ProfileApiTest {
     void rejectsMalformedHandleAndServiceTokens() throws Exception {
         for (String handle : new String[] {"abc", "has_underscore", "a".repeat(21)}) {
             String path = "/api/members/" + handle;
-            mvc.perform(user(get(path), path)).andExpect(status().isBadRequest())
+            mvc.perform(get(path).servletPath(path)).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.details[0].field").value("handle"));
         }
         String path = "/api/members/caregiver01";
         mvc.perform(service(get(path), path, "profiles:create")).andExpect(status().isForbidden());
-        mvc.perform(get(path).servletPath(path)).andExpect(status().isUnauthorized());
         mvc.perform(user(put(path), path).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isForbidden());
         verify(profiles, never()).get(any(Handle.class));
+    }
+
+    @Test
+    void keepsOwnProfileWritesAndAmbiguousPathsProtected() throws Exception {
+        for (String path : List.of(ME, ME + "/followers", ME + ";v=1", "/api/members/%6de",
+                MINE + ";v=1", MINE + "/extra", "/api/internal/profiles/" + accountId)) {
+            mvc.perform(get(java.net.URI.create(path)).servletPath(path)).andExpect(status().isUnauthorized());
+        }
+        mvc.perform(patch(MINE).servletPath(MINE).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"nickname\":\"Hello\"}")).andExpect(status().isUnauthorized());
+        String follow = MINE + "/following/target01";
+        mvc.perform(put(follow).servletPath(follow)).andExpect(status().isUnauthorized());
+        mvc.perform(delete(follow).servletPath(follow)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(profiles);
     }
 
     @Test

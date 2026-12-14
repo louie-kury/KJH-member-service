@@ -118,7 +118,7 @@ class SwaggerDiscoveryIntegrationTest {
                 assertThat(parameter.path("in").asString()).isEqualTo("path");
                 assertThat(parameter.path("required").asBoolean()).isTrue();
             }
-            assertThat(operation.path("description").asString()).contains("403", "멱등");
+            assertThat(operation.path("description").asString()).contains("본인", "이미");
             assertThat(operation.at("/responses/403/$ref").asString()).endsWith("/NotOwnHandle");
             assertThat(operation.at("/responses/404/$ref").asString()).endsWith("/MemberNotFound");
             assertThat(operation.path("requestBody").isMissingNode()).isTrue();
@@ -145,11 +145,38 @@ class SwaggerDiscoveryIntegrationTest {
     }
 
     @Test
-    void documentsAuthenticatedReadRoutesPaginationAndMemberFields() throws Exception {
+    void documentsHandleOverviewInternalTitlesAndConciseDescriptions() throws Exception {
+        JsonNode document = JSON.readTree(get("/api/docs").body());
+        assertThat(document.at("/info/description").asString())
+                .contains("handle이란?", "로그인 아이디", "계정 UUID", "GET /api/members/me", "대소문자");
+        JsonNode publicProfile = document.at("/paths/~1api~1members~1{handle}/get");
+        assertThat(publicProfile.path("security").isMissingNode() || publicProfile.path("security").isEmpty()).isTrue();
+        assertThat(document.at("/components/schemas/ProfileResponse/properties").propertyNames())
+                .containsExactlyInAnyOrder("accountId", "handle", "nickname", "statusMessage", "profileMedia");
+        JsonNode internal = document.at("/paths/~1api~1internal~1profiles~1{accountId}");
+        for (String method : new String[] {"get", "post", "delete"}) {
+            assertThat(internal.path(method).path("summary").asString()).isNotBlank();
+            assertThat(internal.path(method).path("description").asString()).contains("프론트에서 직접 호출하지 않습니다");
+        }
+        assertThat(internal.at("/get/responses/204/content").isMissingNode()).isTrue();
+        for (JsonNode path : document.path("paths")) {
+            for (String method : new String[] {"get", "post", "put", "patch", "delete"}) {
+                if (!path.has(method)) {
+                    continue;
+                }
+                String description = path.path(method).path("description").asString();
+                assertThat(description).isNotBlank();
+                assertThat(description.strip().lines().count()).isLessThanOrEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    void documentsPublicReadRoutesPaginationAndMemberFields() throws Exception {
         JsonNode document = JSON.readTree(get("/api/docs").body());
         for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
             JsonNode operation = document.at("/paths/~1api~1members~1{handle}~1" + suffix + "/get");
-            assertThat(operation.at("/security/0/internalToken").isArray()).isTrue();
+            assertThat(operation.path("security").isMissingNode() || operation.path("security").isEmpty()).isTrue();
             assertThat(operation.at("/responses/200").isMissingNode()).isFalse();
             assertThat(operation.at("/parameters/0/name").asString()).isEqualTo("handle");
             for (String status : new String[] {"400", "401", "403", "404", "503"}) {
