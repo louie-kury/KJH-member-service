@@ -128,7 +128,7 @@ class ProfileApiTest {
                 MINE + ";v=1", MINE + "/extra", "/api/internal/profiles/" + accountId)) {
             mvc.perform(get(java.net.URI.create(path)).servletPath(path)).andExpect(status().isUnauthorized());
         }
-        mvc.perform(patch(MINE).servletPath(MINE).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(patch(ME).servletPath(ME).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"nickname\":\"Hello\"}")).andExpect(status().isUnauthorized());
         String follow = MINE + "/following/target01";
         mvc.perform(put(follow).servletPath(follow)).andExpect(status().isUnauthorized());
@@ -137,43 +137,84 @@ class ProfileApiTest {
     }
 
     @Test
-    void patchPassesPathHandleAndRejectsOldMePathAsMalformedHandle() throws Exception {
-        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.details[0].field").value("handle"));
-        verifyNoInteractions(profiles);
+    void rejectsHandlePatchPathsWithoutExecutingUseCase() throws Exception {
+        for (String path : List.of(MINE, "/api/members/someone01", "/api/members/nobody01",
+                "/api/members/" + UUID.randomUUID(), ME + ";v=1", "/api/members/%6de")) {
+            mvc.perform(user(patch(java.net.URI.create(path)), path).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"Hello\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(profiles, nicknames);
+    }
+    @Test
+    void patchUsesVerifiedSubjectIgnoringClientIdentity() throws Exception {
+        when(profiles.update(eq(accountId), any()))
+                .thenReturn(new Profile(accountId, null, "Hello", null, null));
+        mvc.perform(user(patch(ME), ME).header("X-Account-Id", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.accountId").value(accountId.toString()));
+        verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
+    }
+    @Test
+    void rejectsInvalidAndServiceTokensForProfilePatch() throws Exception {
+        Instant now = Instant.now();
+        String wrongAudience = Jwts.builder().issuer("gateway").audience().add("board-service").and()
+                .subject(accountId.toString()).issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(60)))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
+        String wrongSignature = Jwts.builder().issuer("gateway").audience().add("member-service").and()
+                .subject(accountId.toString()).issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(60)))
+                .signWith(Keys.hmacShaKeyFor("wrong-test-secret-for-hmac-32-bytes".getBytes(StandardCharsets.UTF_8)))
+                .compact();
+        mvc.perform(user(patch(ME), ME).header("X-Internal-Token", "extra")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isUnauthorized());
+        for (String token : List.of("bad", wrongAudience, wrongSignature)) {
+            mvc.perform(patch(ME).servletPath(ME).header("X-Internal-Token", token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                    .andExpect(status().isUnauthorized());
+        }
+        mvc.perform(service(patch(ME), ME, "profiles:create")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(moderation(patch(ME), ME, "member-status:read")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(profiles, nicknames);
     }
 
     @Test
     void distinguishesOmittedFieldsAndExplicitNull() throws Exception {
-        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+        when(profiles.update(eq(accountId), any()))
                 .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":null}"))
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":null}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.nickname").value("Hello"));
-        verify(profiles).update(accountId, HANDLE, new ProfileChanges(null, true, null, false, null));
+        verify(profiles).update(accountId, new ProfileChanges(null, true, null, false, null));
     }
 
     @Test
     void acceptsIndividualNicknamePhotoLinkAndPhotoReset() throws Exception {
-        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+        when(profiles.update(eq(accountId), any()))
                 .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, null));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isOk());
-        verify(profiles).update(accountId, HANDLE, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
+        verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"profileMediaId\":null}"))
                 .andExpect(status().isOk());
-        verify(profiles).update(accountId, HANDLE, new ProfileChanges(null, false, null, true, null));
+        verify(profiles).update(accountId, new ProfileChanges(null, false, null, true, null));
         UUID mediaId = UUID.randomUUID();
         ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId + "/file");
-        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+        when(profiles.update(eq(accountId), any()))
                 .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, photo));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"profileMediaId\":\"" + mediaId + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.profileMedia.mediaId").value(mediaId.toString()))
                 .andExpect(jsonPath("$.data.profileMedia.fileSize").value(10))
                 .andExpect(jsonPath("$.data.profileMedia.fileUrl").value("/media/" + mediaId + "/file"));
-        verify(profiles).update(accountId, HANDLE, new ProfileChanges(null, false, null, true, mediaId));
+        verify(profiles).update(accountId, new ProfileChanges(null, false, null, true, mediaId));
     }
 
     @Test
@@ -181,9 +222,9 @@ class ProfileApiTest {
         String[] invalid = {"{}", "{\"nickname\":null}", "{\"nickname\":\"!\",\"statusMessage\":\"hello\"}",
                 "{\"statusMessage\":7}", "{\"statusMessage\":\"" + "가".repeat(101) + "\"}",
                 "{\"profileImageUrl\":null}", "{\"profileMediaId\":\"not-a-uuid\"}", "{\"profileMediaId\":7}",
-                "{\"accountId\":\"other\"}", "[]", "null", "{"};
+                "{\"accountId\":\"other\"}", "{\"handle\":\"someone01\"}", "[]", "null", "{"};
         for (String body : invalid) {
-            mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content(body))
+            mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest());
         }
         verifyNoInteractions(profiles, nicknames);
@@ -191,14 +232,14 @@ class ProfileApiTest {
 
     @Test
     void explainsInvalidPhotoIdsAndEmptyPatchesWithoutChangingData() throws Exception {
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"profileMediaId\":\"https://example.com/image.png\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.details[0].field").value("profileMediaId"))
                 .andExpect(jsonPath("$.details[0].message").value(
                         "사진 번호는 UUID 문자열 또는 null로 입력해 주세요."));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{}"))
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("EMPTY_PATCH"))
                 .andExpect(jsonPath("$.message").value("수정할 항목을 한 개 이상 입력해 주세요."));
@@ -208,24 +249,24 @@ class ProfileApiTest {
     @Test
     void mapsRejectedPhotoTo400AndMediaOutageTo503() throws Exception {
         String body = "{\"profileMediaId\":\"" + UUID.randomUUID() + "\"}";
-        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+        when(profiles.update(eq(accountId), any()))
                 .thenThrow(new ProfileException(ProfileException.Reason.INVALID_PROFILE_MEDIA))
                 .thenThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content(body))
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_PROFILE_MEDIA"))
                 .andExpect(jsonPath("$.message").value("사용할 수 없는 프로필 사진입니다."));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content(body))
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.errorCode").value("SERVICE_UNAVAILABLE"));
     }
 
     @Test
     void acceptsOneHundredUnicodeCodePointsAndEmptyStatus() throws Exception {
-        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+        when(profiles.update(eq(accountId), any()))
                 .thenReturn(new Profile(accountId, accountId.toString(), "Hello", "", null));
         for (String message : new String[] {"", "😀".repeat(100)}) {
-            mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"statusMessage\":\"" + message + "\"}"))
                     .andExpect(status().isOk());
         }
@@ -364,16 +405,16 @@ class ProfileApiTest {
                 new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
         mvc.perform(user(get(ME), ME)).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404)).andExpect(jsonPath("$.errorCode").value("PROFILE_NOT_FOUND"));
-        when(profiles.update(eq(accountId), eq(HANDLE), any()))
+        when(profiles.update(eq(accountId), any()))
                 .thenThrow(new ProfileException(ProfileException.Reason.NICKNAME_ALREADY_EXISTS),
-                        new ProfileException(ProfileException.Reason.FORBIDDEN),
-                        new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                        new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE),
+                        new ProfileException(ProfileException.Reason.PROFILE_NOT_FOUND));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.errorCode").value("NICKNAME_ALREADY_EXISTS"));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
-                .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("FORBIDDEN"));
-        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.errorCode").value("MEMBER_NOT_FOUND"));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.errorCode").value("SERVICE_UNAVAILABLE"));
+        mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.errorCode").value("PROFILE_NOT_FOUND"));
         mvc.perform(user(get(ME), ME)).andExpect(status().isServiceUnavailable());
     }
 

@@ -76,14 +76,14 @@ class SwaggerDiscoveryIntegrationTest {
         assertThat(document.at("/paths/~1api~1members~1me/get/parameters").toString())
                 .doesNotContain("accountId");
         assertThat(document.toString()).doesNotContain("internalToken", "authServiceKey");
-        assertThat(document.at("/paths/~1api~1members~1me/patch").isMissingNode()).isTrue();
-        JsonNode patch = document.at("/paths/~1api~1members~1{handle}/patch");
+        assertThat(document.at("/paths/~1api~1members~1{handle}/patch").isMissingNode()).isTrue();
+        JsonNode patch = document.at("/paths/~1api~1members~1me/patch");
         assertThat(patch.at("/requestBody/content/application~1json/schema/$ref").asString())
                 .endsWith("/PatchProfileRequest");
-        assertThat(patch.at("/parameters/0/name").asString()).isEqualTo("handle");
-        assertThat(patch.at("/parameters/0/description").asString()).contains("GET /api/members/me");
-        assertThat(patch.at("/responses/403/$ref").asString()).endsWith("/NotOwnHandle");
-        assertThat(patch.at("/responses/404/$ref").asString()).endsWith("/MemberNotFound");
+        assertThat(patch.path("parameters").isMissingNode() || patch.path("parameters").isEmpty()).isTrue();
+        assertThat(patch.path("description").asString()).contains("수정 대상은 인증된 본인", "handle은 보내지 않습니다");
+        assertThat(patch.at("/responses/403/$ref").asString()).endsWith("/Forbidden");
+        assertThat(patch.at("/responses/404/$ref").asString()).endsWith("/NotFound");
         assertThat(document.at("/components/schemas/PatchProfileRequest/additionalProperties").asBoolean()).isFalse();
         assertThat(document.at("/components/schemas/PatchProfileRequest/minProperties").asInt()).isEqualTo(1);
         assertThat(document.at("/paths/~1api~1internal~1profiles~1{accountId}/post/responses/201").isMissingNode())

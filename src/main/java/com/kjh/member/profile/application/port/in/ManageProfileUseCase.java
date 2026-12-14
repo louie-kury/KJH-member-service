@@ -14,7 +14,6 @@ public interface ManageProfileUseCase {
 
     Profile get(Handle handle);
 
-    // Updates only when the handle names the caller;
-    // another member's handle is FORBIDDEN, an unknown one MEMBER_NOT_FOUND.
-    Profile update(UUID accountId, Handle handle, ProfileChanges changes);
+    // The caller's accountId comes from the verified internal JWT subject.
+    Profile update(UUID accountId, ProfileChanges changes);
 }

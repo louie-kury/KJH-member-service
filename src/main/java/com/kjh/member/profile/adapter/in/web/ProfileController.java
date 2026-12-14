@@ -65,13 +65,13 @@ public final class ProfileController {
         return new SuccessResponse(200, ProfileResponse.from(profiles.get(ProfileWebMapper.handle(handle))));
     }
 
-    @PatchMapping("/api/members/{handle}")
+    @PatchMapping("/api/members/me")
     @PatchProfileDocumentation
     public SuccessResponse patch(
             @Parameter(hidden = true) @RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId,
-            @PathVariable String handle, @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body) {
         return new SuccessResponse(200, ProfileResponse.from(
-                profiles.update(accountId, ProfileWebMapper.handle(handle), ProfileWebMapper.changes(body))));
+                profiles.update(accountId, ProfileWebMapper.changes(body))));
     }
 
     @PostMapping("/api/internal/profiles/{accountId}")
