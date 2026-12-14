@@ -60,7 +60,18 @@ public class OpenApiConfiguration {
                 .addResponses("Unavailable", error("일시적인 오류입니다. 잠시 후 다시 시도해 주세요.",
                         503, "SERVICE_UNAVAILABLE", "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요."));
         return new OpenAPI().info(new Info().title("Member API").version("v1")
-                .description("회원 프로필과 팔로우 API입니다. 로그인 후 Gateway를 통해 호출합니다."))
+                .description("""
+                        회원 프로필과 팔로우 API입니다. Gateway를 통해 호출합니다.
+                        공개 프로필·팔로워·팔로잉 목록·수는 로그인 없이 조회할 수 있습니다. 내 정보 조회·수정과 팔로우·취소는 로그인이 필요합니다.
+
+                        ### handle이란?
+                        회원을 식별하는 주소 값으로, API 경로의 {handle}에 사용합니다.
+                        - 일반 가입 회원: 로그인 아이디(영문·숫자 4~20자). 예: caregiver01
+                        - 소셜 가입 회원: 계정 UUID. 예: 3f9a2c1e-7b4d-4e8a-9c21-5d6f0a1b2c3d
+                        - 내 handle: GET /api/members/me 응답의 handle
+                        - 다른 회원 handle: 프로필 또는 팔로워·팔로잉 목록 응답의 handle
+                        - 영문 대소문자는 구분하지 않습니다. 기존 회원의 handle이 null이면 handle을 쓰는 기능을 숨겨 주세요.
+                        """))
                 .components(components);
     }
 

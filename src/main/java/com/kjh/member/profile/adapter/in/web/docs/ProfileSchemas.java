@@ -29,7 +29,7 @@ public final class ProfileSchemas {
     public record MemberStatusResult(int code, Status data) {}
 
     public record Status(
-            @Schema(description = "회원 상태입니다.", allowableValues = {"ACTIVE", "WITHDRAWN", "SUSPENDED"})
+            @Schema(description = "회원 상태입니다. SUSPENDED는 정지 상태 동기화 이후 반환합니다.", allowableValues = {"ACTIVE", "WITHDRAWN", "SUSPENDED"})
             String status) {}
 
     @Schema(
@@ -70,7 +70,7 @@ public final class ProfileSchemas {
                     types = {"string", "null"}
             ) String statusMessage,
             @Schema(
-                    description = "MEMBER_PROFILE 용도로 업로드한 미디어 UUID입니다. 생략하면 유지하고 null이면 삭제합니다.",
+                    description = "본인이 MEMBER_PROFILE 용도로 업로드를 완료한 미디어 UUID입니다. 생략하면 유지하고 null이면 삭제합니다.",
                     example = "550e8400-e29b-41d4-a716-446655440000",
                     types = {"string", "null"},
                     format = "uuid"

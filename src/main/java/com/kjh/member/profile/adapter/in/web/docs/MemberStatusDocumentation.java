@@ -17,11 +17,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "회원 상태 조회",
-        description = """
-                Moderation 서비스가 신고 접수 전에 대상 회원의 상태를 확인합니다. 프런트에서 직접 호출하지 않습니다.
-                Moderation이 직접 서명한 서비스 토큰(member-status:read)만 허용합니다.
-                SUSPENDED는 정지 상태 동기화 이후 반환합니다.
-                """
+        description = "Moderation이 member-status:read 권한으로 신고 대상 회원의 상태를 확인하는 내부 API입니다. 프론트에서 직접 호출하지 않습니다."
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(

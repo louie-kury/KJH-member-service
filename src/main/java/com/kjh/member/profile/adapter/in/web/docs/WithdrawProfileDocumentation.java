@@ -16,11 +16,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "탈퇴 회원 정리",
-        description = """
-                Auth 회원탈퇴 후 Auth 서비스가 호출합니다. 프런트에서 직접 호출하지 않습니다.
-                프로필 개인정보를 제거해 비노출하고 양방향 팔로우 관계를 삭제합니다.
-                같은 UUID의 재요청은 안전하며, 이후 같은 UUID의 프로필 생성·수정·팔로우는 불가능합니다.
-                """
+        description = "Auth가 탈퇴 회원의 프로필과 팔로우 관계를 정리하는 내부 API입니다. 프론트에서 직접 호출하지 않습니다."
 )
 @SecurityRequirement(name = "internalToken")
 @SecurityRequirement(name = "authServiceKey")
@@ -36,7 +32,7 @@ import java.lang.annotation.Target;
 )
 @ApiResponse(
         responseCode = "204",
-        description = "정리를 완료했습니다. 이미 정리했거나 프로필이 없던 계정도 같습니다. 응답 본문은 없습니다.",
+        description = "정리를 완료했습니다. 이미 정리했거나 프로필이 없어도 같으며, 같은 UUID의 재가입·수정·팔로우는 불가능합니다. 응답 본문은 없습니다.",
         content = @Content
 )
 @ApiResponse(

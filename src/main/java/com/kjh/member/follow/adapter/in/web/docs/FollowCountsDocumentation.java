@@ -6,7 +6,6 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -16,11 +15,8 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "회원 팔로워·팔로잉 수 조회",
-        description = """
-                이 회원의 팔로워 수와 팔로잉 수를 조회합니다. 로그인 후 다른 회원의 수도 볼 수 있습니다.
-                """
+        description = "handle에 해당하는 회원의 팔로워·팔로잉 수를 조회합니다. 로그인 없이 사용할 수 있습니다."
 )
-@SecurityRequirement(name = "internalToken")
 @Parameter(
         name = "handle",
         in = ParameterIn.PATH,

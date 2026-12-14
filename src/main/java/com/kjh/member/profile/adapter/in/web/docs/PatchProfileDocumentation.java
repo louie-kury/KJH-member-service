@@ -17,14 +17,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "내 프로필 수정 (본인 전용)",
-        description = """
-                경로의 handle에는 본인 handle만 넣습니다. GET /api/members/me 응답의 handle 값을 사용합니다.
-                다른 회원의 handle이면 403 FORBIDDEN, 없는 handle이면 404 MEMBER_NOT_FOUND이며 데이터는 바뀌지 않습니다.
-                수정 대상은 항상 로그인한 회원 본인입니다.
-                내 프로필에서 바꿀 항목만 보냅니다. 보내지 않은 항목은 유지합니다.
-                상태 메시지·사진은 null로 지울 수 있습니다. 사진은 미디어 서비스에 MEMBER_PROFILE 용도로 업로드한 뒤
-                profileMediaId로 연결합니다. 본인 사진이 아니거나 업로드가 끝나지 않았으면 400 INVALID_PROFILE_MEDIA입니다.
-                """
+        description = "로그인한 회원의 프로필에서 바꿀 항목만 보냅니다. handle에는 본인 값을 넣고, 상태 메시지·사진은 null로 삭제합니다."
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(

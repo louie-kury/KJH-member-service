@@ -1,6 +1,7 @@
 package com.kjh.member.profile.adapter.in.web;
 
 import com.kjh.member.common.adapter.in.web.SuccessResponse;
+import com.kjh.member.profile.adapter.in.web.docs.CheckProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.CreateProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.GetMemberProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.GetProfileDocumentation;
@@ -95,6 +96,7 @@ public final class ProfileController {
     }
 
     @GetMapping("/api/internal/profiles/{accountId}")
+    @CheckProfileDocumentation
     public ResponseEntity<Void> exists(@PathVariable String accountId) {
         profiles.get(ProfileWebMapper.accountId(accountId));
         return ResponseEntity.noContent().build();
