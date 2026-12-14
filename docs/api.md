@@ -1,7 +1,7 @@
 # Member API 계약
 
 이슈 #3의 프로필과 #7의 팔로우 API 계약이며, #54에서 수정·팔로우 경로를 handle로 바꿨다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
-아래 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
+공개 조회를 제외한 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 공개 조회도 토큰을 보내면 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
 인증 없이 조회하는 OpenAPI·Swagger 문서와 접속 방법은 [README](../README.md#내-pc-swagger)를 참고한다.
 프로필 API의 요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
 팔로우·언팔로우는 요청 본문을 사용하지 않으며, 본문이 전달되어도 회원 신원이나 대상을 결정하는 데 사용하지 않는다.
@@ -11,14 +11,15 @@
 | 메서드·경로 | 호출 주체 | 성공 |
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
-| `GET /api/members/{handle}` | 로그인 사용자 | `200`, handle에 해당하는 회원 프로필 |
+| `GET /api/members/{handle}` | 비로그인 허용 | `200`, handle에 해당하는 회원 프로필 |
 | `PATCH /api/members/{handle}` | 로그인 사용자, 본인 handle만 | `200`, 수정 후 전체 프로필 |
 | `PUT /api/members/{handle}/following/{targetHandle}` | 로그인 사용자, 본인 handle만 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
 | `DELETE /api/members/{handle}/following/{targetHandle}` | 로그인 사용자, 본인 handle만 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
-| `GET /api/members/{handle}/followers` | 로그인 사용자 | `200`, 팔로워 목록·다음 커서 |
-| `GET /api/members/{handle}/following` | 로그인 사용자 | `200`, 팔로잉 목록·다음 커서 |
-| `GET /api/members/{handle}/follow-counts` | 로그인 사용자 | `200`, 팔로워·팔로잉 수 |
+| `GET /api/members/{handle}/followers` | 비로그인 허용 | `200`, 팔로워 목록·다음 커서 |
+| `GET /api/members/{handle}/following` | 비로그인 허용 | `200`, 팔로잉 목록·다음 커서 |
+| `GET /api/members/{handle}/follow-counts` | 비로그인 허용 | `200`, 팔로워·팔로잉 수 |
 | `POST /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 최초 `201`, 기존 UUID는 `204` |
+| `GET /api/internal/profiles/{accountId}` | Auth, `profiles:create` | 프로필 존재 시 `204` |
 | `DELETE /api/internal/profiles/{accountId}` | Auth, `profiles:withdraw` | 정리 완료 시 최초·재요청 모두 `204` |
 | `GET /api/internal/nicknames/availability?nickname=Hello` | Auth, `nicknames:read` | `200`, 사용 가능 여부 |
 | `GET /api/internal/members/{accountId}/status` | Moderation, `member-status:read` | `200`, 회원 상태 |
@@ -73,6 +74,13 @@ handle은 다른 회원의 프로필·팔로우 API 경로에 쓰는 변경 불�
 - 이전 경로 `PATCH /api/members/me`는 handle 형식 오류로 `400`, `POST /api/members/me/following/{accountId}`는 `403`이다.
   하위 호환을 두지 않으므로 프런트엔드와 같은 시점에 배포한다.
 - 팔로우 저장 구조(UUID), 내부 API(`/api/internal/...`), Kafka 이벤트의 UUID는 바꾸지 않는다.
+
+### 공개 조회 인증 (#61)
+
+공개 프로필과 팔로워·팔로잉 목록·수는 토큰 없이 조회할 수 있다. 응답은 기존 공개 필드만 유지하며 이메일·전화번호 등 Auth 정보는 포함하지 않는다.
+내 정보 조회(`GET /api/members/me`), 프로필 수정, 팔로우·취소와 내부 API의 인증 요구사항은 유지한다.
+공개 조회에 내부 토큰을 보내면 유효성을 검증하며, 잘못된 토큰은 401, 허용되지 않은 서비스 토큰은 403을 반환한다.
+Gateway도 같은 GET 경로만 공개하며, Bearer 토큰을 보내면 검증한다. `me`, 하위 추가 경로와 인코딩·행렬 파라미터가 포함된 경로는 공개 예외에서 제외한다.
 
 ## 필드와 부분 수정
 
@@ -178,8 +186,8 @@ Moderation은 사용자 신고를 접수하기 전에 Gateway를 거치지 않�
 
 ## 팔로워·팔로잉 조회 (#7)
 
-로그인한 사용자는 본인과 다른 회원의 목록·수를 조회할 수 있다. 경로의 `handle`은 조회 대상 회원이며,
-형식 오류는 `400 VALIDATION_FAILED`(`handle`), 없거나 탈퇴한 회원은 `404 MEMBER_NOT_FOUND`다. 사용자·서비스 토큰 접근 구분은 변경 API와 같다.
+로그인 없이 본인과 다른 회원의 목록·수를 조회할 수 있다. 경로의 `handle`은 조회 대상 회원이며,
+형식 오류는 `400 VALIDATION_FAILED`(`handle`), 없거나 탈퇴한 회원은 `404 MEMBER_NOT_FOUND`다. 토큰을 보내면 기존 검증을 적용하며, 사용자 토큰만 허용한다.
 
 목록은 `limit`과 `cursor` 쿼리를 받는다. `limit`은 기본 20, 최소 1, 최대 100이다.
 `cursor`는 첫 요청에서 생략하고 다음 요청에서 직전 응답의 `nextCursor`를 그대로 전달한다.

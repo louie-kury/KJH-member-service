@@ -16,24 +16,21 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "닉네임 사용 가능 여부 조회",
-        description = """
-                Auth 서비스가 닉네임 중복을 확인합니다. 프런트는 Auth의 중복 확인 API를 호출합니다.
-                영문 대소문자는 구분하지 않습니다. 사용 가능해도 가입 시 다시 확인합니다.
-                """
+        description = "Auth가 닉네임 중복을 확인하는 내부 API입니다. 프론트는 Auth의 중복 확인 API를 호출합니다."
 )
 @SecurityRequirement(name = "internalToken")
 @SecurityRequirement(name = "authServiceKey")
 @Parameter(
         name = "nickname",
         in = ParameterIn.QUERY,
-        description = "확인할 닉네임입니다. 한글·영문·숫자 2~10자를 입력합니다.",
+        description = "확인할 닉네임입니다. 한글·영문·숫자 2~10자이며 영문 대소문자는 구분하지 않습니다.",
         example = "초코보호자",
         required = true,
         schema = @Schema(pattern = "[가-힣A-Za-z0-9]{2,10}")
 )
 @ApiResponse(
         responseCode = "200",
-        description = "닉네임 사용 가능 여부를 반환합니다.",
+        description = "닉네임 사용 가능 여부를 반환합니다. 사용 가능해도 가입 시 다시 확인합니다.",
         content = @Content(schema = @Schema(implementation = ProfileSchemas.NicknameAvailabilityResult.class))
 )
 @ApiResponse(

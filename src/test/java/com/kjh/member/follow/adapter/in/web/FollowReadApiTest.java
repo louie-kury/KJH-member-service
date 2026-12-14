@@ -82,11 +82,23 @@ class FollowReadApiTest {
     }
 
     @Test
-    void rejectsAnonymousInvalidDuplicateAndServiceTokensOnEveryReadRoute() throws Exception {
+    void permitsAnonymousListsAndCountsIgnoringClientIdentity() throws Exception {
+        when(follows.list(OWNER, FollowDirection.FOLLOWERS, 20, null))
+                .thenReturn(new FollowPageResult(java.util.List.of(), null));
+        when(follows.list(OWNER, FollowDirection.FOLLOWING, 20, null))
+                .thenReturn(new FollowPageResult(java.util.List.of(), null));
+        when(follows.counts(OWNER)).thenReturn(new FollowCountsResult(0, 0));
         for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
             String path = path(suffix);
             mvc.perform(get(path).servletPath(path).header("X-Account-Id", UUID.randomUUID()))
-                    .andExpect(status().isUnauthorized());
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void rejectsInvalidDuplicateAndServiceTokensOnEveryReadRoute() throws Exception {
+        for (String suffix : new String[] {"followers", "following", "follow-counts"}) {
+            String path = path(suffix);
             mvc.perform(get(path).servletPath(path).header("X-Internal-Token", "bad"))
                     .andExpect(status().isUnauthorized());
             mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken(), userToken()))
@@ -100,11 +112,11 @@ class FollowReadApiTest {
     @Test
     void rejectsMalformedHandleLimitAndUnauthorizedMethodsAndPaths() throws Exception {
         String path = path("followers");
-        mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken()).param("limit", "abc"))
+        mvc.perform(get(path).servletPath(path).param("limit", "abc"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
         for (String invalid : new String[] {"abc", "a_b_c", "1-1-1-1-1"}) {
             String invalidPath = "/api/members/" + invalid + "/followers";
-            mvc.perform(get(invalidPath).servletPath(invalidPath).header("X-Internal-Token", userToken()))
+            mvc.perform(get(invalidPath).servletPath(invalidPath))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value("VALIDATION_FAILED"));
         }
         mvc.perform(post(path).servletPath(path).header("X-Internal-Token", userToken()))
@@ -126,7 +138,7 @@ class FollowReadApiTest {
                 new FollowException(FollowException.Reason.INVALID_CURSOR),
                 new FollowException(FollowException.Reason.INVALID_PAGE_SIZE));
         for (int code : new int[] {404, 503, 400, 400}) {
-            mvc.perform(get(path).servletPath(path).header("X-Internal-Token", userToken()))
+            mvc.perform(get(path).servletPath(path))
                     .andExpect(status().is(code));
         }
     }

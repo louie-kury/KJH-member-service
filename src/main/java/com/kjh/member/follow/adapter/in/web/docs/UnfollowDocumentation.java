@@ -17,12 +17,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "회원 언팔로우 (본인 전용)",
-        description = """
-                로그인한 회원(handle)이 상대 회원(targetHandle)의 팔로우를 취소합니다. 상대가 나를 팔로우하는 관계는 유지됩니다.
-                handle에는 본인 handle만 넣을 수 있고, 다른 회원의 handle이면 403 FORBIDDEN입니다.
-                없는 handle·targetHandle은 404 MEMBER_NOT_FOUND입니다.
-                멱등 요청입니다. 이미 취소했거나 팔로우한 적이 없어도 200과 following: false를 반환합니다.
-                """
+        description = "로그인한 회원(handle)이 상대 회원(targetHandle)의 팔로우를 취소합니다. handle에는 본인 값만 넣으며, 이미 취소한 경우도 성공합니다."
 )
 @SecurityRequirement(name = "internalToken")
 @Parameter(

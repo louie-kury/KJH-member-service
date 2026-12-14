@@ -38,9 +38,15 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        var tokens = Collections.list(request.getHeaders("X-Internal-Token"));
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        if (tokens.isEmpty() && "GET".equals(request.getMethod())
+                && path.matches("/api/members/(?!me(?:/|$))[^/;%]+(/(followers|following|follow-counts))?")) {
+            chain.doFilter(request, response);
+            return;
+        }
         InternalIdentity identity;
         try {
-            var tokens = Collections.list(request.getHeaders("X-Internal-Token"));
             if (tokens.size() != 1 || tokens.get(0).isBlank()) {
                 throw new IllegalArgumentException("A single token is required");
             }
