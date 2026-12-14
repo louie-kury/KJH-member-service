@@ -128,8 +128,10 @@ class ProfileApiTest {
                 MINE + ";v=1", MINE + "/extra", "/api/internal/profiles/" + accountId)) {
             mvc.perform(get(java.net.URI.create(path)).servletPath(path)).andExpect(status().isUnauthorized());
         }
-        mvc.perform(patch(ME).servletPath(ME).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"nickname\":\"Hello\"}")).andExpect(status().isUnauthorized());
+        for (String path : List.of(ME, MINE)) {
+            mvc.perform(patch(path).servletPath(path).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"nickname\":\"Hello\"}")).andExpect(status().isUnauthorized());
+        }
         String follow = MINE + "/following/target01";
         mvc.perform(put(follow).servletPath(follow)).andExpect(status().isUnauthorized());
         mvc.perform(delete(follow).servletPath(follow)).andExpect(status().isUnauthorized());
@@ -137,14 +139,50 @@ class ProfileApiTest {
     }
 
     @Test
-    void rejectsHandlePatchPathsWithoutExecutingUseCase() throws Exception {
-        for (String path : List.of(MINE, "/api/members/someone01", "/api/members/nobody01",
-                "/api/members/" + UUID.randomUUID(), ME + ";v=1", "/api/members/%6de")) {
+    void rejectsAmbiguousPatchPathsWithoutExecutingUseCase() throws Exception {
+        for (String path : List.of(ME + ";v=1", "/api/members/%6de")) {
             mvc.perform(user(patch(java.net.URI.create(path)), path).contentType(MediaType.APPLICATION_JSON)
                             .content("{\"nickname\":\"Hello\"}"))
                     .andExpect(status().isForbidden());
         }
         verifyNoInteractions(profiles, nicknames);
+    }
+    @Test
+    void legacyPatchChecksOwnershipThenUpdatesVerifiedSubject() throws Exception {
+        when(profiles.get(HANDLE)).thenReturn(new Profile(accountId, HANDLE.value(), "OldName", null, null));
+        when(profiles.update(eq(accountId), any()))
+                .thenReturn(new Profile(accountId, HANDLE.value(), "Hello", null, null));
+        mvc.perform(user(patch(MINE), MINE).header("X-Account-Id", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.accountId").value(accountId.toString()));
+        verify(profiles).get(HANDLE);
+        verify(profiles).update(accountId, new ProfileChanges(new Nickname("Hello"), false, null, false, null));
+    }
+    @Test
+    void legacyPatchRejectsOtherMissingAndMalformedHandlesBeforeUpdating() throws Exception {
+        when(profiles.get(new Handle("someone01")))
+                .thenReturn(new Profile(UUID.randomUUID(), "someone01", "Other", null, null));
+        when(profiles.get(new Handle("nobody01")))
+                .thenThrow(new ProfileException(ProfileException.Reason.MEMBER_NOT_FOUND));
+        mvc.perform(user(patch("/api/members/someone01"), "/api/members/someone01")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(user(patch("/api/members/nobody01"), "/api/members/nobody01")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(user(patch("/api/members/x"), "/api/members/x")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                .andExpect(status().isBadRequest());
+        verify(profiles, never()).update(any(), any());
+        verifyNoInteractions(nicknames);
+    }
+    @Test
+    void legacyPatchKeepsBodyValidationBeforeUpdating() throws Exception {
+        when(profiles.get(HANDLE)).thenReturn(new Profile(accountId, HANDLE.value(), "Hello", null, null));
+        mvc.perform(user(patch(MINE), MINE).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"other\",\"nickname\":\"Hello\"}"))
+                .andExpect(status().isBadRequest());
+        verify(profiles, never()).update(any(), any());
     }
     @Test
     void patchUsesVerifiedSubjectIgnoringClientIdentity() throws Exception {
@@ -167,20 +205,22 @@ class ProfileApiTest {
                 .expiration(Date.from(now.plusSeconds(60)))
                 .signWith(Keys.hmacShaKeyFor("wrong-test-secret-for-hmac-32-bytes".getBytes(StandardCharsets.UTF_8)))
                 .compact();
-        mvc.perform(user(patch(ME), ME).header("X-Internal-Token", "extra")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
-                .andExpect(status().isUnauthorized());
-        for (String token : List.of("bad", wrongAudience, wrongSignature)) {
-            mvc.perform(patch(ME).servletPath(ME).header("X-Internal-Token", token)
+        for (String path : List.of(ME, MINE)) {
+            mvc.perform(user(patch(path), path).header("X-Internal-Token", "extra")
                             .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
                     .andExpect(status().isUnauthorized());
+            for (String token : List.of("bad", wrongAudience, wrongSignature)) {
+                mvc.perform(patch(path).servletPath(path).header("X-Internal-Token", token)
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                        .andExpect(status().isUnauthorized());
+            }
+            mvc.perform(service(patch(path), path, "profiles:create")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                    .andExpect(status().isForbidden());
+            mvc.perform(moderation(patch(path), path, "member-status:read")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
+                    .andExpect(status().isForbidden());
         }
-        mvc.perform(service(patch(ME), ME, "profiles:create")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
-                .andExpect(status().isForbidden());
-        mvc.perform(moderation(patch(ME), ME, "member-status:read")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Hello\"}"))
-                .andExpect(status().isForbidden());
         verifyNoInteractions(profiles, nicknames);
     }
 

@@ -330,7 +330,7 @@ class MongoProfileIntegrationTest {
             mvc.perform(patch(target).servletPath(target)
                             .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
                             .contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().is(target.endsWith("nobody01") ? 404 : 403));
         }
         assertEquals(new Profile(otherId, otherId.toString(), "Other", null, null),
                 adapter.find(otherId).orElseThrow());
@@ -340,6 +340,14 @@ class MongoProfileIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":\"saved\"}"))
                 .andExpect(status().isOk());
         assertEquals("saved", adapter.find(id).orElseThrow().statusMessage());
+        String legacy = "/api/members/" + id;
+        mvc.perform(patch(legacy).servletPath(legacy)
+                        .header("X-Internal-Token", token(id.toString(), "member-service", SECRET, null))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"statusMessage\":\"legacy saved\"}"))
+                .andExpect(status().isOk());
+        assertEquals("legacy saved", adapter.find(id).orElseThrow().statusMessage());
+        assertEquals(new Profile(otherId, otherId.toString(), "Other", null, null),
+                adapter.find(otherId).orElseThrow());
     }
 
     @Test

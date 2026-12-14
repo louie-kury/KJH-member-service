@@ -69,9 +69,12 @@ handle은 다른 회원의 프로필·팔로우 API 경로에 쓰는 변경 불�
 - `GET /api/members/me`와 `PATCH /api/members/me`는 검증된 내부 JWT의 `sub`로 본인을 식별한다. 수정 시 handle은 보내지 않는다.
 - 클라이언트의 `X-Account-Id`는 무시하며, 본문에 `accountId`나 `handle`을 넣으면 알 수 없는 필드로 `400`을 반환한다.
 - 프로필이 없으면 자동 생성하지 않고 `404 PROFILE_NOT_FOUND`를 반환한다. handle 백필 전 프로필도 UUID로 수정할 수 있다.
-- 구 경로 `PATCH /api/members/{handle}`은 제거했다. 유효한 사용자 토큰으로 호출해도 `403 FORBIDDEN`이며 데이터는 바뀌지 않는다.
+- 구 경로 `PATCH /api/members/{handle}`은 기존 프런트엔드 호환을 위해 임시 지원하며 Swagger에는 표시하지 않는다.
+  handle이 JWT의 `sub`에 해당하는 회원인지 확인한 뒤 같은 UUID 기반 수정 처리를 실행한다.
+  타인 handle은 `403 FORBIDDEN`, 없는 handle은 `404 MEMBER_NOT_FOUND`, 형식 오류는 `400`이며 수정은 실행하지 않는다.
 - 프런트엔드 전환은 별도 후속 작업이다. `frontend/src/domains/my/infrastructure/spring/memberAdapter.ts`의 `updateProfile`에서
-  본인 handle 조회를 제거하고 `matchApiUrl.member.me`로 PATCH해야 한다. Member 단독 배포 시 기존 수정 호출은 실패하므로 배포를 조율한다.
+  본인 handle 조회를 제거하고 `matchApiUrl.member.me`로 PATCH해야 한다. 두 경로를 함께 지원하므로 Member를 먼저 배포해도 기존 호출은 유지된다.
+  프런트엔드 전환 완료와 구 경로 미사용을 확인한 후 별도 변경으로 임시 경로를 제거한다.
 - Gateway는 기존 라우팅과 PATCH 인증 정책으로 새 경로를 처리하므로 코드 변경이 필요하지 않다.
 
 ### handle 경로와 본인 전용 팔로우 API (#54)
