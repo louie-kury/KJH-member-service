@@ -16,10 +16,10 @@ Member Service는 Auth 계정 UUID에 대응하는 회원 프로필을 MongoDB�
 | Gateway | Access JWT 검증, 내부 JWT 발급, Auth 서비스 자격 검증과 Member 라우팅 |
 | Member | 내부 JWT 검증, 인증된 계정의 프로필 조회·수정, Auth 전용 생성·닉네임 조회, MongoDB 저장 |
 
-1. 클라이언트는 Auth에 로그인해 Access JWT를 발급받고 Gateway의 `GET /member-service/api/members/me`, `PATCH /member-service/api/members/{handle}`을 호출한다.
+1. 클라이언트는 Auth에 로그인해 Access JWT를 발급받고 Gateway의 `GET /member-service/api/members/me`, `PATCH /member-service/api/members/me`을 호출한다.
 2. Gateway는 Access JWT를 검증하고 `X-Internal-Token`에 내부 JWT를 담아 Member의 같은 경로(`/member-service` 제외)로 전달한다.
 3. Member의 HTTP 인증 경계는 내부 JWT를 검증하고 인증된 계정 UUID를 제공한다. 웹 어댑터는 이 UUID와 수정 요청을 프로필 유스케이스에 전달한다.
-4. 프로필 유스케이스는 경로 handle의 회원이 전달받은 UUID와 같은지 확인한 뒤(다르면 `403`), 그 프로필에서 요청에 포함된 허용 필드만 갱신한다.
+4. 프로필 유스케이스는 검증된 내부 JWT의 `sub`에서 전달받은 UUID로 본인 프로필의 허용 필드만 갱신한다. 수정 요청에는 handle을 받지 않는다.
 
 Auth는 Gateway가 발급한 서비스 토큰으로 `POST /api/internal/profiles/{accountId}`를 호출한다. Member는 Auth 신원과 생성 권한을 검증한 뒤 초기 닉네임을 저장한다. 같은 UUID의 재호출은 기존 프로필을 보존한다. 닉네임 중복 조회에는 별도 읽기 권한을 사용한다. Auth 호출 연동과 Gateway 서비스 토큰 발급은 Auth #40·Gateway #25의 범위다. 기존 Auth 테스트 계정은 이관하지 않으며 신규 가입부터 적용한다. 운영 배포는 별도 작업이다.
 

@@ -1,6 +1,6 @@
 # Member API 계약
 
-이슈 #3의 프로필과 #7의 팔로우 API 계약이며, #54에서 수정·팔로우 경로를 handle로 바꿨다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
+이슈 #3의 프로필과 #7의 팔로우 API 계약이며, #54에서 수정·팔로우 경로를 handle로 바꾼 뒤 #64에서 본인 프로필 수정은 `/me`로 복원했다. Member 내부 경로를 기준으로 쓰며 Gateway에서는 `/member-service`를 앞에 붙인다.
 공개 조회를 제외한 업무 API는 Gateway가 발급한 `X-Internal-Token`을 검증한다. 공개 조회도 토큰을 보내면 검증한다. 클라이언트가 보낸 `X-Account-Id`는 사용하지 않는다.
 인증 없이 조회하는 OpenAPI·Swagger 문서와 접속 방법은 [README](../README.md#내-pc-swagger)를 참고한다.
 프로필 API의 요청 본문은 JSON 객체이며, 알 수 없는 필드·잘못된 자료형·잘못된 UUID는 `400`으로 거부한다.
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `GET /api/members/me` | 로그인 사용자 | `200`, 본인 프로필 |
 | `GET /api/members/{handle}` | 비로그인 허용 | `200`, handle에 해당하는 회원 프로필 |
-| `PATCH /api/members/{handle}` | 로그인 사용자, 본인 handle만 | `200`, 수정 후 전체 프로필 |
+| `PATCH /api/members/me` | 로그인 사용자 | `200`, 수정 후 전체 프로필 |
 | `PUT /api/members/{handle}/following/{targetHandle}` | 로그인 사용자, 본인 handle만 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
 | `DELETE /api/members/{handle}/following/{targetHandle}` | 로그인 사용자, 본인 handle만 | 최초·재요청 모두 `200`, 처리 후 팔로우 상태 |
 | `GET /api/members/{handle}/followers` | 비로그인 허용 | `200`, 팔로워 목록·다음 커서 |
@@ -64,15 +64,24 @@ handle은 다른 회원의 프로필·팔로우 API 경로에 쓰는 변경 불�
 - `GET /api/members/{handle}`은 대소문자를 무시해 찾는다. 형식이 맞지 않으면 `400 VALIDATION_FAILED`(`handle`),
   없거나 탈퇴한 회원이면 `404 MEMBER_NOT_FOUND`다. 경로 `me`는 본인 조회로 처리된다.
 
-### handle 경로와 본인 전용 API (#54)
+### 본인 프로필 수정 (#64)
+
+- `GET /api/members/me`와 `PATCH /api/members/me`는 검증된 내부 JWT의 `sub`로 본인을 식별한다. 수정 시 handle은 보내지 않는다.
+- 클라이언트의 `X-Account-Id`는 무시하며, 본문에 `accountId`나 `handle`을 넣으면 알 수 없는 필드로 `400`을 반환한다.
+- 프로필이 없으면 자동 생성하지 않고 `404 PROFILE_NOT_FOUND`를 반환한다. handle 백필 전 프로필도 UUID로 수정할 수 있다.
+- 구 경로 `PATCH /api/members/{handle}`은 제거했다. 유효한 사용자 토큰으로 호출해도 `403 FORBIDDEN`이며 데이터는 바뀌지 않는다.
+- 프런트엔드 전환은 별도 후속 작업이다. `frontend/src/domains/my/infrastructure/spring/memberAdapter.ts`의 `updateProfile`에서
+  본인 handle 조회를 제거하고 `matchApiUrl.member.me`로 PATCH해야 한다. Member 단독 배포 시 기존 수정 호출은 실패하므로 배포를 조율한다.
+- Gateway는 기존 라우팅과 PATCH 인증 정책으로 새 경로를 처리하므로 코드 변경이 필요하지 않다.
+
+### handle 경로와 본인 전용 팔로우 API (#54)
 
 - 경로의 `{handle}`은 그 API가 다루는 회원이다. 본인 handle은 `GET /api/members/me` 응답의 `handle`에서 얻는다.
-- `PATCH /api/members/{handle}`과 팔로우 `PUT`·`DELETE`는 본인 전용이다. 요청자는 검증된 내부 JWT의 `sub`로 정하고,
+- 팔로우 `PUT`·`DELETE`는 본인 전용이다. 요청자는 검증된 내부 JWT의 `sub`로 정하고,
   경로 handle의 회원이 요청자가 아니면 `403 FORBIDDEN`을 반환하며 데이터를 바꾸지 않는다.
 - 판정 순서는 handle 형식(`400`) → handle·targetHandle 존재(`404 MEMBER_NOT_FOUND`) → 본인 여부(`403`)다.
   존재 여부는 `GET /api/members/{handle}`로 이미 공개되므로 `404`로 먼저 알린다.
-- 이전 경로 `PATCH /api/members/me`는 handle 형식 오류로 `400`, `POST /api/members/me/following/{accountId}`는 `403`이다.
-  하위 호환을 두지 않으므로 프런트엔드와 같은 시점에 배포한다.
+- 이전 팔로우 경로 `POST /api/members/me/following/{accountId}`는 `403`이다. 하위 호환을 두지 않는다.
 - 팔로우 저장 구조(UUID), 내부 API(`/api/internal/...`), Kafka 이벤트의 UUID는 바꾸지 않는다.
 
 ### 공개 조회 인증 (#61)
@@ -337,7 +346,7 @@ Auth와 같은 `code`, `errorCode`, `message` 형식을 사용하며 필드 검�
 | `400` | `EMPTY_PATCH` | 수정할 항목을 한 개 이상 입력해 주세요. |
 | `400` | `INVALID_PROFILE_MEDIA` | 사용할 수 없는 프로필 사진입니다. |
 | `401` | `UNAUTHORIZED` | 요청 인증 정보가 없거나 유효하지 않습니다. 인증 정보를 확인한 뒤 다시 요청해 주세요. |
-| `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. 본인 전용 API에 다른 회원의 handle을 넣으면 "본인 회원 주소로만 요청할 수 있습니다."다. |
+| `403` | `FORBIDDEN` | 이 API를 호출할 권한이 없습니다. 요청 경로와 접근 권한을 확인해 주세요. 본인 전용 팔로우 API에 다른 회원의 handle을 넣으면 "본인 회원 주소로만 요청할 수 있습니다."다. |
 | `404` | `PROFILE_NOT_FOUND` | 프로필을 찾을 수 없습니다. |
 | `404` | `MEMBER_NOT_FOUND` | 회원 상태 조회에서 프로필과 탈퇴 표식이 모두 없다. handle 경로 API에서는 handle 또는 targetHandle의 프로필이 없다. |
 | `409` | `NICKNAME_ALREADY_EXISTS` | 이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요. |
