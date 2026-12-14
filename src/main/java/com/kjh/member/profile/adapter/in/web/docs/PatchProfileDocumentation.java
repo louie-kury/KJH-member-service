@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -19,7 +18,6 @@ import java.lang.annotation.Target;
         summary = "내 프로필 수정 (본인 전용)",
         description = "로그인한 회원의 프로필에서 바꿀 항목만 보냅니다. handle에는 본인 값을 넣고, 상태 메시지·사진은 null로 삭제합니다."
 )
-@SecurityRequirement(name = "internalToken")
 @Parameter(
         name = "handle",
         in = ParameterIn.PATH,

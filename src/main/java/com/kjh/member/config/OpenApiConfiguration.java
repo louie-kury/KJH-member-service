@@ -10,7 +10,6 @@ import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.responses.ApiResponse;
-import io.swagger.v3.oas.models.security.SecurityScheme;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,13 +19,7 @@ public class OpenApiConfiguration {
 
     @Bean
     OpenAPI memberOpenApi() {
-        var components = new Components()
-                .addSecuritySchemes("internalToken", new SecurityScheme().type(SecurityScheme.Type.APIKEY)
-                        .in(SecurityScheme.In.HEADER).name("X-Internal-Token")
-                        .description("Gateway 또는 Moderation 서비스가 발급한 내부 토큰입니다. Bearer 없이 입력합니다."))
-                .addSecuritySchemes("authServiceKey", new SecurityScheme().type(SecurityScheme.Type.APIKEY)
-                        .in(SecurityScheme.In.HEADER).name("X-Auth-Service-Key")
-                        .description("Auth 서비스 전용 키입니다. 프런트에서는 사용하지 않습니다."));
+        var components = new Components();
         ModelConverters.getInstance().readAll(ErrorResponse.class).forEach(components::addSchemas);
         var badRequest = error("입력값이나 요청 형식이 올바르지 않습니다. details가 있으면 항목별 오류를 확인해 주세요.",
                 400, "VALIDATION_FAILED", "요청 형식을 확인해 주세요.");

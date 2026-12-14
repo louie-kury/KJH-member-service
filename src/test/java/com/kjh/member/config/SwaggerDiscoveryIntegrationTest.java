@@ -75,11 +75,7 @@ class SwaggerDiscoveryIntegrationTest {
         assertThat(document.path("openapi").asString()).startsWith("3.");
         assertThat(document.at("/paths/~1api~1members~1me/get/parameters").toString())
                 .doesNotContain("accountId");
-        assertThat(document.at("/paths/~1api~1members~1me/get/security/0/internalToken").isArray()).isTrue();
-        assertThat(document.at("/components/securitySchemes/internalToken/name").asString())
-                .isEqualTo("X-Internal-Token");
-        assertThat(document.at("/components/securitySchemes/authServiceKey/name").asString())
-                .isEqualTo("X-Auth-Service-Key");
+        assertThat(document.toString()).doesNotContain("internalToken", "authServiceKey");
         assertThat(document.at("/paths/~1api~1members~1me/patch").isMissingNode()).isTrue();
         JsonNode patch = document.at("/paths/~1api~1members~1{handle}/patch");
         assertThat(patch.at("/requestBody/content/application~1json/schema/$ref").asString())
@@ -109,7 +105,7 @@ class SwaggerDiscoveryIntegrationTest {
         assertThat(path.path("post").isMissingNode()).isTrue();
         for (String method : new String[] {"put", "delete"}) {
             JsonNode operation = path.path(method);
-            assertThat(operation.path("security").get(0).path("internalToken").isArray()).isTrue();
+            assertThat(operation.path("security").isMissingNode()).isTrue();
             assertThat(operation.path("parameters").size()).isEqualTo(2);
             assertThat(operation.at("/parameters/0/name").asString()).isEqualTo("handle");
             assertThat(operation.at("/parameters/0/description").asString()).contains("GET /api/members/me");
@@ -153,6 +149,8 @@ class SwaggerDiscoveryIntegrationTest {
         assertThat(publicProfile.path("security").isMissingNode() || publicProfile.path("security").isEmpty()).isTrue();
         assertThat(document.at("/components/schemas/ProfileResponse/properties").propertyNames())
                 .containsExactlyInAnyOrder("accountId", "handle", "nickname", "statusMessage", "profileMedia");
+        assertThat(document.at("/paths/~1api~1internal~1nicknames~1availability/get/description").asString())
+                .contains("프런트엔드에서 이 API를 직접 호출하지 않습니다", "Auth 서비스가 제공하는 닉네임 중복 확인 API");
         JsonNode internal = document.at("/paths/~1api~1internal~1profiles~1{accountId}");
         for (String method : new String[] {"get", "post", "delete"}) {
             assertThat(internal.path(method).path("summary").asString()).isNotBlank();
