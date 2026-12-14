@@ -70,27 +70,23 @@ class ProfileServiceTest {
     }
 
     @Test
-    void updateByHandleRequiresCallersOwnHandleBeforeAnyWrite() {
-        Handle mine = new Handle("caregiver01");
-        Handle other = new Handle("someone01");
-        Handle unknown = new Handle("nobody01");
-        Profile own = new Profile(accountId, "caregiver01", "철수", "안녕", null);
-        when(profiles.findByHandle(mine)).thenReturn(Optional.of(own));
-        when(profiles.findByHandle(other)).thenReturn(
-                Optional.of(new Profile(UUID.randomUUID(), "someone01", "영희", null, null)));
-        when(profiles.findByHandle(unknown)).thenReturn(Optional.empty());
-        ProfileChanges photo = new ProfileChanges(null, false, null, true, UUID.randomUUID());
-        assertEquals(ProfileException.Reason.FORBIDDEN,
-                assertThrows(ProfileException.class, () -> service.update(accountId, other, photo)).reason());
-        assertEquals(ProfileException.Reason.MEMBER_NOT_FOUND,
-                assertThrows(ProfileException.class, () -> service.update(accountId, unknown, photo)).reason());
-        verifyNoInteractions(media, outbox);
-        verify(profiles, never()).update(any(), any(), any());
-
+    void updatesVerifiedAccountWithoutLookingUpAHandle() {
+        Profile own = new Profile(accountId, null, "철수", "안녕", null);
         when(profiles.find(accountId)).thenReturn(Optional.of(own));
         when(profiles.update(accountId, changes, null)).thenReturn(
-                Optional.of(new Profile(accountId, "caregiver01", "철수", "반가워", null)));
-        assertEquals("반가워", service.update(accountId, mine, changes).statusMessage());
+                Optional.of(new Profile(accountId, null, "철수", "반가워", null)));
+        assertEquals("반가워", service.update(accountId, changes).statusMessage());
+        verify(profiles, never()).findByHandle(any());
+        verify(profiles).update(accountId, changes, null);
+    }
+
+    @Test
+    void missingOwnProfileDoesNotWriteOrPublish() {
+        when(profiles.find(accountId)).thenReturn(Optional.empty());
+        assertEquals(ProfileException.Reason.PROFILE_NOT_FOUND,
+                assertThrows(ProfileException.class, () -> service.update(accountId, changes)).reason());
+        verify(profiles, never()).update(any(), any(), any());
+        verifyNoInteractions(media, outbox);
     }
 
     @Test

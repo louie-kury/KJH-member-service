@@ -6,7 +6,6 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -18,8 +17,6 @@ import java.lang.annotation.Target;
         summary = "탈퇴 회원 정리",
         description = "Auth가 탈퇴 회원의 프로필과 팔로우 관계를 정리하는 내부 API입니다. 프론트에서 직접 호출하지 않습니다."
 )
-@SecurityRequirement(name = "internalToken")
-@SecurityRequirement(name = "authServiceKey")
 @Parameter(
         name = "accountId",
         in = ParameterIn.PATH,
