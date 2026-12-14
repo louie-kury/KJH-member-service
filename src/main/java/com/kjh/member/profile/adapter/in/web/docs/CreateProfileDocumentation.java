@@ -8,7 +8,6 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -20,8 +19,6 @@ import java.lang.annotation.Target;
         summary = "초기 프로필 생성",
         description = "Auth가 회원가입 시 초기 프로필을 생성합니다. 프론트에서 직접 호출하지 않습니다."
 )
-@SecurityRequirement(name = "internalToken")
-@SecurityRequirement(name = "authServiceKey")
 @Parameter(
         name = "accountId",
         in = ParameterIn.PATH,

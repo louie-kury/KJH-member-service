@@ -11,11 +11,13 @@ import com.kjh.member.profile.adapter.in.web.docs.PatchProfileDocumentation;
 import com.kjh.member.profile.adapter.in.web.docs.WithdrawProfileDocumentation;
 import com.kjh.member.profile.application.domain.model.Handle;
 import com.kjh.member.profile.application.domain.model.Nickname;
+import com.kjh.member.profile.application.domain.model.ProfileException;
 import com.kjh.member.profile.application.port.in.CheckNicknameAvailabilityUseCase;
 import com.kjh.member.profile.application.port.in.ManageProfileUseCase;
 import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
 import com.kjh.member.security.InternalTokenFilter;
 import com.kjh.member.withdrawal.application.port.in.WithdrawMemberUseCase;
+import io.swagger.v3.oas.annotations.Hidden;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Map;
@@ -65,13 +67,25 @@ public final class ProfileController {
         return new SuccessResponse(200, ProfileResponse.from(profiles.get(ProfileWebMapper.handle(handle))));
     }
 
-    @PatchMapping("/api/members/{handle}")
+    @PatchMapping("/api/members/me")
     @PatchProfileDocumentation
     public SuccessResponse patch(
             @Parameter(hidden = true) @RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId,
-            @PathVariable String handle, @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body) {
         return new SuccessResponse(200, ProfileResponse.from(
-                profiles.update(accountId, ProfileWebMapper.handle(handle), ProfileWebMapper.changes(body))));
+                profiles.update(accountId, ProfileWebMapper.changes(body))));
+    }
+
+    // shortcut: legacy clients need this route; remove after the frontend /me rollout is complete.
+    @Hidden
+    @PatchMapping("/api/members/{handle}")
+    public SuccessResponse patchByHandle(
+            @RequestAttribute(InternalTokenFilter.ACCOUNT_ID_ATTRIBUTE) UUID accountId,
+            @PathVariable String handle, @RequestBody Map<String, Object> body) {
+        if (!profiles.get(ProfileWebMapper.handle(handle)).accountId().equals(accountId)) {
+            throw new ProfileException(ProfileException.Reason.FORBIDDEN);
+        }
+        return patch(accountId, body);
     }
 
     @PostMapping("/api/internal/profiles/{accountId}")

@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -19,7 +18,6 @@ import java.lang.annotation.Target;
         summary = "회원 언팔로우 (본인 전용)",
         description = "로그인한 회원(handle)이 상대 회원(targetHandle)의 팔로우를 취소합니다. handle에는 본인 값만 넣으며, 이미 취소한 경우도 성공합니다."
 )
-@SecurityRequirement(name = "internalToken")
 @Parameter(
         name = "handle",
         in = ParameterIn.PATH,

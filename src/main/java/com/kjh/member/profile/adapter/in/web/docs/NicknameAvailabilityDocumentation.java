@@ -6,7 +6,6 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -16,10 +15,8 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 @Operation(
         summary = "닉네임 사용 가능 여부 조회",
-        description = "Auth가 닉네임 중복을 확인하는 내부 API입니다. 프론트는 Auth의 중복 확인 API를 호출합니다."
+        description = "Auth 서비스가 닉네임 중복을 확인할 때 호출하는 내부 전용 API입니다. 프런트엔드에서 이 API를 직접 호출하지 않습니다. 프런트엔드는 Auth 서비스가 제공하는 닉네임 중복 확인 API를 호출해야 합니다."
 )
-@SecurityRequirement(name = "internalToken")
-@SecurityRequirement(name = "authServiceKey")
 @Parameter(
         name = "nickname",
         in = ParameterIn.QUERY,
