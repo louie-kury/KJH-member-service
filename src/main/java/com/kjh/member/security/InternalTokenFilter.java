@@ -39,7 +39,7 @@ public final class InternalTokenFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         var tokens = Collections.list(request.getHeaders("X-Internal-Token"));
-        String path = request.getServletPath();
+        String path = request.getRequestURI().substring(request.getContextPath().length());
         if (tokens.isEmpty() && "GET".equals(request.getMethod())
                 && path.matches("/api/members/(?!me(?:/|$))[^/;%]+(/(followers|following|follow-counts))?")) {
             chain.doFilter(request, response);

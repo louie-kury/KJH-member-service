@@ -241,6 +241,20 @@ class SwaggerDiscoveryIntegrationTest {
     }
 
     @Test
+    void keepsEncodedAndMatrixParameterMemberReadsProtected() throws Exception {
+        for (String suffix : new String[] {"", "/followers", "/following", "/follow-counts"}) {
+            for (String memberPath : new String[] {
+                    "/api/members/%63aregiver01", "/api/members/caregiver01;v=1",
+                    "/api/members;v=1/caregiver01", "/%61pi/members/caregiver01"}) {
+                String path = memberPath + suffix;
+                var response = get(path);
+                assertThat(response.statusCode()).as(path).isEqualTo(401);
+                assertThat(JSON.readTree(response.body()).path("errorCode").asString()).isEqualTo("UNAUTHORIZED");
+            }
+        }
+    }
+
+    @Test
     void registersTheConfiguredMemberHostAndActualHttpPortWithEureka() throws Exception {
         assertThat(REGISTERED.await(20, TimeUnit.SECONDS)).isTrue();
         JsonNode instance = JSON.readTree(REGISTRATION.get()).path("instance");

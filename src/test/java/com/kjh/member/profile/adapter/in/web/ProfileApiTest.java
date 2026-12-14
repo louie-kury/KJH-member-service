@@ -100,6 +100,15 @@ class ProfileApiTest {
     }
 
     @Test
+    void allowsPublicProfileReadUnderContextPath() throws Exception {
+        String context = "/member";
+        when(profiles.get(HANDLE)).thenReturn(new Profile(accountId, "caregiver01", "초코보호자", null, null));
+        mvc.perform(get(context + MINE).contextPath(context).servletPath(MINE))
+                .andExpect(status().isOk());
+        verify(profiles).get(HANDLE);
+    }
+
+    @Test
     void rejectsMalformedHandleAndServiceTokens() throws Exception {
         for (String handle : new String[] {"abc", "has_underscore", "a".repeat(21)}) {
             String path = "/api/members/" + handle;
