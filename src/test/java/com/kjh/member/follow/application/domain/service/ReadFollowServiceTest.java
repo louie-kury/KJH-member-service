@@ -112,7 +112,8 @@ class ReadFollowServiceTest {
     }
 
     private static Profile profile(UUID id) {
-        return new Profile(id, id.toString(), "Member", null, new ProfileMedia(UUID.randomUUID(), "a.png", "image/png", 10,
+        return new Profile(id, id.toString(), "Member", null,
+                new ProfileMedia(UUID.randomUUID(), UUID.randomUUID(), "a.png", "image/png", 10,
                 "https://example.com/avatar.png"));
     }
 

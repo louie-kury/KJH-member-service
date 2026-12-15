@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -110,7 +111,8 @@ class ProfileServiceTest {
     @Test
     void linkedPhotoIsStoredAfterMediaLinkAndPublishedById() {
         UUID mediaId = UUID.randomUUID();
-        ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId);
+        ProfileMedia photo = new ProfileMedia(mediaId, UUID.randomUUID(), "a.jpg", "image/jpeg", 10,
+                "/media/" + mediaId);
         ProfileChanges link = new ProfileChanges(null, false, null, true, mediaId);
         when(media.link(accountId, mediaId)).thenReturn(photo);
         when(profiles.find(accountId)).thenReturn(Optional.of(new Profile(accountId, accountId.toString(), "철수", null, null)));
@@ -154,6 +156,129 @@ class ProfileServiceTest {
         assertEquals(accountId, event.getValue().aggregateUuid());
         assertEquals(payload, event.getValue().payload());
         assertEquals(NOW, event.getValue().occurredAt());
+    }
+
+    @Test
+    void replacingPhotoReleasesOnlyPreviousAttachment() {
+        ProfileMedia previous = photo(UUID.randomUUID(), UUID.randomUUID());
+        ProfileMedia next = photo(UUID.randomUUID(), UUID.randomUUID());
+        ProfileChanges replace = new ProfileChanges(null, false, null, true, next.mediaId());
+        when(media.link(accountId, next.mediaId())).thenReturn(next);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(profiles.update(accountId, replace, next)).thenReturn(Optional.of(withPhoto(next)));
+
+        service.update(accountId, replace);
+
+        assertRelease(previous.attachmentId());
+        verify(media, never()).attachmentId(any(), any());
+    }
+
+    @Test
+    void removingPhotoReleasesStoredAttachmentWithoutCallingMedia() {
+        ProfileMedia previous = photo(UUID.randomUUID(), UUID.randomUUID());
+        ProfileChanges remove = new ProfileChanges(null, false, null, true, null);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(profiles.update(accountId, remove, null)).thenReturn(Optional.of(withPhoto(null)));
+
+        service.update(accountId, remove);
+
+        assertRelease(previous.attachmentId());
+        verifyNoInteractions(media);
+    }
+
+    @Test
+    void legacyPhotoIsLookedUpBeforeItIsRemoved() {
+        ProfileMedia previous = photo(UUID.randomUUID(), null);
+        UUID attachmentId = UUID.randomUUID();
+        ProfileChanges remove = new ProfileChanges(null, false, null, true, null);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(media.attachmentId(accountId, previous.mediaId())).thenReturn(attachmentId);
+        when(profiles.update(accountId, remove, null)).thenReturn(Optional.of(withPhoto(null)));
+
+        service.update(accountId, remove);
+
+        var order = inOrder(media, profiles);
+        order.verify(media).attachmentId(accountId, previous.mediaId());
+        order.verify(profiles).update(accountId, remove, null);
+        assertRelease(attachmentId);
+    }
+
+    @Test
+    void failedLegacyLookupPreservesPhotoAndCreatesNoEvents() {
+        ProfileMedia previous = photo(UUID.randomUUID(), null);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(media.attachmentId(accountId, previous.mediaId()))
+                .thenThrow(new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE));
+
+        assertThrows(ProfileException.class,
+                () -> service.update(accountId, new ProfileChanges(null, false, null, true, null)));
+
+        verify(profiles, never()).update(any(), any(), any());
+        verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void keepingSameMediaDoesNotReleaseOrLookUpLegacyAttachment() {
+        UUID mediaId = UUID.randomUUID();
+        ProfileMedia previous = photo(mediaId, null);
+        ProfileMedia next = photo(mediaId, UUID.randomUUID());
+        ProfileChanges same = new ProfileChanges(null, false, null, true, mediaId);
+        when(media.link(accountId, mediaId)).thenReturn(next);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(profiles.update(accountId, same, next)).thenReturn(Optional.of(withPhoto(next)));
+
+        service.update(accountId, same);
+
+        ArgumentCaptor<OutboxEvent> event = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outbox).append(event.capture());
+        assertEquals("member.profile.updated", event.getValue().eventType());
+        verify(media, never()).attachmentId(any(), any());
+    }
+
+    @Test
+    void failedPhotoSaveCreatesNoRelease() {
+        ProfileMedia previous = photo(UUID.randomUUID(), UUID.randomUUID());
+        ProfileChanges remove = new ProfileChanges(null, false, null, true, null);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(profiles.update(accountId, remove, null)).thenThrow(new IllegalStateException("save failed"));
+
+        assertThrows(IllegalStateException.class, () -> service.update(accountId, remove));
+
+        verifyNoInteractions(outbox);
+    }
+
+    @Test
+    void statusOnlyUpdateDoesNotReleaseExistingPhoto() {
+        ProfileMedia previous = photo(UUID.randomUUID(), null);
+        when(profiles.find(accountId)).thenReturn(Optional.of(withPhoto(previous)));
+        when(profiles.update(accountId, changes, null))
+                .thenReturn(Optional.of(new Profile(accountId, null, "철수", "반가워", previous)));
+
+        service.update(accountId, changes);
+
+        verifyNoInteractions(media);
+        ArgumentCaptor<OutboxEvent> event = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outbox).append(event.capture());
+        assertEquals("member.profile.updated", event.getValue().eventType());
+    }
+
+    private Profile withPhoto(ProfileMedia photo) {
+        return new Profile(accountId, null, "철수", null, photo);
+    }
+
+    private static ProfileMedia photo(UUID mediaId, UUID attachmentId) {
+        return new ProfileMedia(mediaId, attachmentId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId);
+    }
+
+    private void assertRelease(UUID attachmentId) {
+        ArgumentCaptor<OutboxEvent> events = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outbox, times(2)).append(events.capture());
+        OutboxEvent release = events.getAllValues().get(1);
+        assertEquals("member.photo.released", release.eventType());
+        assertEquals("member.photo.v1", release.topic());
+        assertEquals(accountId, release.aggregateUuid());
+        assertEquals(Map.of("attachmentId", attachmentId.toString(), "releasedAt", NOW.toString()), release.payload());
+        assertEquals(NOW, release.occurredAt());
     }
 
     // Absent fields are sent as null so consumers can overwrite their whole snapshot.
