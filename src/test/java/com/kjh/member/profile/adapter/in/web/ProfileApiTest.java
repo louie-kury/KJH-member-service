@@ -245,7 +245,8 @@ class ProfileApiTest {
                 .andExpect(status().isOk());
         verify(profiles).update(accountId, new ProfileChanges(null, false, null, true, null));
         UUID mediaId = UUID.randomUUID();
-        ProfileMedia photo = new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10, "/media/" + mediaId + "/file");
+        ProfileMedia photo = new ProfileMedia(mediaId, UUID.randomUUID(), "a.jpg", "image/jpeg", 10,
+                "/media/" + mediaId + "/file");
         when(profiles.update(eq(accountId), any()))
                 .thenReturn(new Profile(accountId, accountId.toString(), "Hello", null, photo));
         mvc.perform(user(patch(ME), ME).contentType(MediaType.APPLICATION_JSON)

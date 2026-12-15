@@ -81,7 +81,8 @@ public class KafkaOutboxRelay {
                 if (skipped.contains(event.aggregateUuid())) {
                     continue;
                 }
-                if (!topicsConfigured && event.topic().equals(KafkaTopicConfiguration.PROFILE_TOPIC)) {
+                if (!topicsConfigured && (event.topic().equals(KafkaTopicConfiguration.PROFILE_TOPIC)
+                        || event.topic().equals(KafkaTopicConfiguration.PHOTO_TOPIC))) {
                     skipped.add(event.aggregateUuid());
                     continue;
                 }

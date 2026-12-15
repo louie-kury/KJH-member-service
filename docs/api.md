@@ -135,8 +135,13 @@ MongoDB 단일 문서를 한 번에 갱신하므로 서로 다른 필드의 동�
 | 그 밖의 `4xx` | `400 INVALID_PROFILE_MEDIA` |
 | `5xx`, 연결 2초·응답 3초 초과, 등록된 인스턴스 없음 | `503 SERVICE_UNAVAILABLE` |
 
-`null`로 삭제할 때는 미디어를 호출하지 않는다. 미디어는 이벤트를 받아 이전 사진을 차단한다.
+`null`로 삭제할 때는 새 사진 연결 PUT을 호출하지 않는다. 기존 사진의 `attachmentId`가 없으면 아래 GET 조회가 필요하다.
+사진 교체·제거 시 이전 연결 해제는 [사진 해제 이벤트](#memberphotov1-67)로 전달한다.
 회원 저장이 실패해 확정되지 않은 연결 후보는 미디어가 보존하며 공개하지 않는다.
+
+Media의 PUT·GET 응답에는 내부 필드 `attachmentId`(첨부 UUID)가 필요하다. 회원 문서에는 저장하지만 공개 `MediaRef`에는 추가하지 않는다.
+기존 사진에 연결 ID가 없는 경우에만 같은 경로의 GET으로 조회한다. 조회 실패·응답의 연결 ID 누락 또는 잘못된 UUID는 변경을 중단한다.
+사진 변경 확정 후 Kafka 이벤트 수신까지 이전 사진에 접근할 수 있는 지연을 허용한다.
 
 미디어 호출 토큰은 회원 서비스가 직접 서명한다. 헤더는 `X-Internal-Token`이고, 미디어 서비스와만 공유하는 `MEMBER_MEDIA_JWT_SECRET`의 UTF-8 바이트로 HMAC 서명한다(Base64 디코딩 없음).
 키 길이로 알고리즘이 정해진다(32~47바이트 HS256, 48~63바이트 HS384, 64바이트 이상 HS512).
@@ -247,6 +252,7 @@ Member는 프로필·팔로우 상태가 바뀌면 Kafka 이벤트를 발행한�
 | --- | --- | --- |
 | `member.profile.v1` | 프로필의 계정 UUID | 프로필 생성·수정, 회원 탈퇴 |
 | `member.follow.v1` | 팔로우하는 회원(`followerUuid`)의 계정 UUID | 팔로우, 언팔로우 |
+| `member.photo.v1` | 프로필의 계정 UUID | 이전 사진 연결 해제 |
 
 실제 상태가 바뀐 경우에만 발행한다. 이미 같은 상태라 성공으로 응답한 멱등 요청은 이벤트를 만들지 않는다.
 
@@ -280,6 +286,37 @@ Member는 프로필·팔로우 상태가 바뀌면 Kafka 이벤트를 발행한�
 - `updated`는 닉네임이 바뀌지 않아도 발행될 수 있다. 스냅샷을 덮어쓰는 방식으로 처리하면 결과가 같다.
 - `withdrawn`에는 개인정보를 넣지 않는다. 소비자는 해당 UUID의 복제 데이터를 정리하고 이후 그 UUID의 프로필·팔로우 이벤트를 무시한다.
 - 탈퇴로 삭제되는 팔로우 관계마다 `member.follow.unfollowed`를 발행하지 않는다. 관계 정리는 `withdrawn` 하나로 전달한다.
+
+### `member.photo.v1` (#67)
+
+기존 공통 이벤트 형식을 사용한다. `eventType`은 `member.photo.released`이고, 회원 ID는 별도 `accountId` 대신
+기존 `aggregateUuid`와 메시지 키로 전달한다.
+
+| `payload` 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `attachmentId` | UUID 문자열 | 실제로 교체·제거된 이전 사진의 연결 ID |
+| `releasedAt` | UTC 시각 문자열 | 프로필 변경 트랜잭션에서 기록한 해제 확정 시각. 밀리초 정밀도이며 `occurredAt`과 같다. |
+
+```json
+{
+  "eventId": "0b8f1c9e-2f4a-4d3b-9a51-6c2e7d8f9a10",
+  "eventType": "member.photo.released",
+  "aggregateUuid": "3f2a7c1d-8e4b-4a6f-9c2d-5b1e0a7d4c93",
+  "occurredAt": "2026-12-15T06:30:00.000Z",
+  "payload": {
+    "attachmentId": "9a6b4e2f-1d3c-4b7a-8e5f-0c2d6a9b3e71",
+    "releasedAt": "2026-12-15T06:30:00.000Z"
+  }
+}
+```
+
+- 프로필 변경과 해제 이벤트는 같은 MongoDB 트랜잭션으로 저장한다. 동일 사진 유지·저장 실패·회원 소프트 삭제는 해제 이벤트를 만들지 않는다.
+- 재전송 시 `eventId`, `attachmentId`, `releasedAt`을 바꾸지 않는다. Media는 첨부 ID로 처리해 새 연결을 보호하고 최초 해제 시각을 유지한다.
+- 토픽은 `cleanup.policy=delete`, `retention.ms=-1`, `retention.bytes=-1`로 개별 이벤트를 압축·자동 만료하지 않는다.
+  소비자는 커밋한 오프셋부터 재개하며, 필요 시 오프셋을 재설정해 재처리한다. 기록은 계속 증가하므로 보존 정책을 변경하기 전 복구 기준과 디스크 용량을 검토해야 한다.
+- Media는 이벤트 수신 후 접근을 차단하고, `releasedAt`부터 24시간이 지난 뒤 재연결·보관·저장 결과 불명확 등의 안전 조건을 확인해 S3 삭제를 시도한다.
+- 회원 소프트 삭제는 기존 `member.profile.withdrawn`으로 접근 차단·원본 보관을 전달한다.
+  서로 다른 토픽의 순서는 보장하지 않으므로 Media는 탈퇴 상태와 지연 해제 이벤트를 함께 고려해야 한다.
 
 ### `member.follow.v1`
 

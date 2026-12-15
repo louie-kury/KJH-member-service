@@ -50,9 +50,18 @@ public class MediaProfileAdapter implements ProfileMediaPort {
 
     @Override
     public ProfileMedia link(UUID accountId, UUID mediaId) {
+        return exchange(client.put().uri(LINK_URI, accountId, mediaId), mediaId);
+    }
+
+    @Override
+    public UUID attachmentId(UUID accountId, UUID mediaId) {
+        return exchange(client.get().uri(LINK_URI, accountId, mediaId), mediaId).attachmentId();
+    }
+
+    private ProfileMedia exchange(RestClient.RequestHeadersSpec<?> request, UUID mediaId) {
         Envelope response;
         try {
-            response = client.put().uri(LINK_URI, accountId, mediaId)
+            response = request
                     .header("X-Internal-Token", tokens.issue("media-service", "profile-photos:manage"))
                     .retrieve().body(Envelope.class);
         } catch (HttpClientErrorException exception) {
@@ -69,13 +78,25 @@ public class MediaProfileAdapter implements ProfileMediaPort {
             throw new ProfileException(ProfileException.Reason.SERVICE_UNAVAILABLE, exception);
         }
         MediaRef media = response == null ? null : response.data();
-        if (media == null || !mediaId.toString().equalsIgnoreCase(media.mediaId()) || media.fileUrl() == null) {
+        if (media == null || !mediaId.toString().equalsIgnoreCase(media.mediaId()) || media.fileUrl() == null
+                || media.attachmentId() == null) {
             throw new IllegalStateException("Media service returned an unexpected link response");
         }
-        return new ProfileMedia(mediaId, media.fileName(), media.contentType(), media.fileSize(), media.fileUrl());
+        UUID attachmentId;
+        try {
+            attachmentId = UUID.fromString(media.attachmentId());
+            if (!attachmentId.toString().equalsIgnoreCase(media.attachmentId())) {
+                throw new IllegalArgumentException("Non-canonical attachment UUID");
+            }
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException("Media service returned an invalid attachment UUID", exception);
+        }
+        return new ProfileMedia(mediaId, attachmentId, media.fileName(), media.contentType(), media.fileSize(),
+                media.fileUrl());
     }
 
     record Envelope(MediaRef data) {}
 
-    record MediaRef(String mediaId, String fileName, String contentType, long fileSize, String fileUrl) {}
+    record MediaRef(String mediaId, String attachmentId, String fileName, String contentType, long fileSize,
+            String fileUrl) {}
 }

@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.spy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -55,7 +58,17 @@ class MongoProfileIntegrationTest {
 
     private static final String SECRET = "member-test-secret-for-hmac-32-bytes";
     // Stands in for the media service: every requested photo links successfully.
-    private static final ProfileMediaPort MEDIA = (accountId, mediaId) -> photo(mediaId);
+    private static final ProfileMediaPort MEDIA = new ProfileMediaPort() {
+        @Override
+        public ProfileMedia link(UUID accountId, UUID mediaId) {
+            return photo(mediaId);
+        }
+
+        @Override
+        public UUID attachmentId(UUID accountId, UUID mediaId) {
+            return photo(mediaId).attachmentId();
+        }
+    };
     private static MongoClient client;
     private static MongoTemplate mongo;
     private static MongoProfileAdapter adapter;
@@ -376,8 +389,81 @@ class MongoProfileIntegrationTest {
     }
 
     private static ProfileMedia photo(UUID mediaId) {
-        return new ProfileMedia(mediaId, "a.jpg", "image/jpeg", 10,
+        UUID attachmentId = UUID.nameUUIDFromBytes(("attachment:" + mediaId).getBytes(StandardCharsets.UTF_8));
+        return new ProfileMedia(mediaId, attachmentId, "a.jpg", "image/jpeg", 10,
                 "/media-service/api/media/" + mediaId + "/file");
+    }
+
+    @Test
+    void releaseWriteFailureRollsBackPhotoAndSnapshot() {
+        UUID id = UUID.randomUUID();
+        ProfileMedia previous = photo(UUID.randomUUID());
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
+        adapter.update(id, new ProfileChanges(null, false, null, true, previous.mediaId()), previous);
+        MongoOutboxAdapter failing = spy(outbox);
+        doThrow(new IllegalStateException("release write failed")).when(failing)
+                .append(argThat(event -> event.eventType().equals("member.photo.released")));
+        var service = new ProfileService(adapter, MEDIA, failing,
+                new StoreTransactions(mongo.getMongoDatabaseFactory()));
+
+        assertThrows(IllegalStateException.class,
+                () -> service.update(id, new ProfileChanges(null, false, null, true, UUID.randomUUID())));
+
+        assertEquals(previous, adapter.find(id).orElseThrow().profileMedia());
+        assertTrue(outbox.findUnpublished(10, Set.of()).isEmpty());
+    }
+
+    @Test
+    void legacyPhotoWithoutAttachmentIdCanBeReadAndReleased() {
+        UUID id = UUID.randomUUID();
+        ProfileMedia previous = photo(UUID.randomUUID());
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
+        adapter.update(id, new ProfileChanges(null, false, null, true, previous.mediaId()), previous);
+        mongo.getCollection("profiles").updateOne(new Document("_id", id.toString()),
+                new Document("$unset", new Document("profileMedia.attachmentId", "")));
+        assertEquals(null, adapter.find(id).orElseThrow().profileMedia().attachmentId());
+        var service = new ProfileService(adapter, MEDIA, outbox,
+                new StoreTransactions(mongo.getMongoDatabaseFactory()));
+
+        service.update(id, new ProfileChanges(null, false, null, true, null));
+
+        assertEquals(null, adapter.find(id).orElseThrow().profileMedia());
+        var releases = outbox.findUnpublished(10, Set.of()).stream()
+                .filter(event -> event.eventType().equals("member.photo.released")).toList();
+        assertEquals(1, releases.size());
+        assertEquals(previous.attachmentId().toString(), releases.get(0).payload().get("attachmentId"));
+    }
+
+    @Test
+    void concurrentPhotoChangesReleaseOnlyConnectionsActuallyReplaced() throws Exception {
+        UUID id = UUID.randomUUID();
+        ProfileMedia previous = photo(UUID.randomUUID());
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        adapter.createIfAbsent(id, Handle.of(id, null), new Nickname("Hello"));
+        adapter.update(id, new ProfileChanges(null, false, null, true, previous.mediaId()), previous);
+        var service = new ProfileService(adapter, MEDIA, outbox,
+                new StoreTransactions(mongo.getMongoDatabaseFactory()));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            for (var result : executor.invokeAll(List.<Callable<Profile>>of(
+                    () -> service.update(id, new ProfileChanges(null, false, null, true, first)),
+                    () -> service.update(id, new ProfileChanges(null, false, null, true, second))))) {
+                result.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        ProfileMedia current = adapter.find(id).orElseThrow().profileMedia();
+        UUID intermediate = current.mediaId().equals(first) ? second : first;
+        var releases = outbox.findUnpublished(10, Set.of()).stream()
+                .filter(event -> event.eventType().equals("member.photo.released")).toList();
+        assertEquals(2, releases.size());
+        assertEquals(List.of(previous.attachmentId().toString(), photo(intermediate).attachmentId().toString()),
+                releases.stream().map(event -> event.payload().get("attachmentId")).toList());
+        assertTrue(releases.stream().noneMatch(event ->
+                current.attachmentId().toString().equals(event.payload().get("attachmentId"))));
     }
 
     private static String token(String subject, String audience, String secret, String scope) {
