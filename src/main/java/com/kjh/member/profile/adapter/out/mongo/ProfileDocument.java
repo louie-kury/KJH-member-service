@@ -18,15 +18,19 @@ record ProfileDocument(
     }
 
     // Stores the media UUID as a string, matching how profile ids are stored.
-    record Media(String mediaId, String fileName, String contentType, long fileSize, String fileUrl) {
+    record Media(String mediaId, String attachmentId, String fileName, String contentType, long fileSize,
+            String fileUrl) {
 
         static Media from(ProfileMedia media) {
-            return media == null ? null : new Media(media.mediaId().toString(), media.fileName(),
+            return media == null ? null : new Media(media.mediaId().toString(),
+                    media.attachmentId() == null ? null : media.attachmentId().toString(), media.fileName(),
                     media.contentType(), media.fileSize(), media.fileUrl());
         }
 
         ProfileMedia toProfileMedia() {
-            return new ProfileMedia(UUID.fromString(mediaId), fileName, contentType, fileSize, fileUrl);
+            return new ProfileMedia(UUID.fromString(mediaId),
+                    attachmentId == null ? null : UUID.fromString(attachmentId), fileName, contentType,
+                    fileSize, fileUrl);
         }
     }
 }

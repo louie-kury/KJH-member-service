@@ -91,6 +91,35 @@ class KafkaOutboxRelayTest {
     }
 
     @Test
+    void photoReleaseWaitsForTopicConfigurationAndRetriesTheSameEnvelope() {
+        UUID accountId = UUID.randomUUID();
+        UUID attachmentId = UUID.randomUUID();
+        OutboxEvent release = OutboxEvent.create("member.photo.released", accountId,
+                Map.of("attachmentId", attachmentId.toString(), "releasedAt", OCCURRED_AT.toString()), OCCURRED_AT);
+        when(admin.initialize()).thenReturn(false, true);
+        when(outbox.findUnpublished(eq(100), any()))
+                .thenReturn(List.of(release), List.of(), List.of(release), List.of(), List.of(release), List.of());
+        when(kafka.send(eq("member.photo.v1"), eq(accountId.toString()), anyString()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")), acknowledged());
+
+        relay.relay();
+        verify(kafka, never()).send(anyString(), anyString(), anyString());
+        relay.relay();
+        verify(outbox, never()).markPublished(eq(release.eventId()), any());
+        relay.relay();
+
+        ArgumentCaptor<String> values = ArgumentCaptor.forClass(String.class);
+        verify(kafka, times(2)).send(eq("member.photo.v1"), eq(accountId.toString()), values.capture());
+        assertEquals(values.getAllValues().get(0), values.getAllValues().get(1));
+        JsonNode envelope = json.readTree(values.getValue());
+        assertEquals(release.eventId().toString(), envelope.get("eventId").asString());
+        assertEquals(accountId.toString(), envelope.get("aggregateUuid").asString());
+        assertEquals(attachmentId.toString(), envelope.get("payload").get("attachmentId").asString());
+        assertEquals(OCCURRED_AT.toString(), envelope.get("payload").get("releasedAt").asString());
+        verify(outbox).markPublished(eq(release.eventId()), any());
+    }
+
+    @Test
     void publishesEnvelopeKeyedByAggregateAndMarksItPublished() {
         UUID accountId = UUID.randomUUID();
         OutboxEvent event = event("member.profile.updated", accountId);

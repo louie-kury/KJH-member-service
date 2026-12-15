@@ -16,8 +16,11 @@ import com.kjh.member.profile.application.port.in.ReadMemberStatusUseCase;
 import com.kjh.member.profile.application.port.out.ProfileMediaPort;
 import com.kjh.member.profile.application.port.out.ProfileStorePort;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -84,9 +87,22 @@ public final class ProfileService
         return transactions.execute(() -> {
             // Reading inside the transaction makes the comparison see exactly the state this update replaces.
             Profile before = profiles.find(accountId).orElseThrow(ProfileService::notFound);
+            ProfileMedia previous = before.profileMedia();
+            UUID releasedAttachmentId = null;
+            if (changes.profileMediaPresent() && previous != null && !previous.mediaId().equals(mediaId)) {
+                // Legacy lookup is read-only and follows this transaction's snapshot, including conflict retries.
+                releasedAttachmentId = Objects.requireNonNull(previous.attachmentId() != null ? previous.attachmentId()
+                        : media.attachmentId(accountId, previous.mediaId()), "Previous attachment UUID is required");
+            }
             Profile after = profiles.update(accountId, changes, linked).orElseThrow(ProfileService::notFound);
             if (!after.equals(before)) {
                 outbox.append(snapshotEvent("member.profile.updated", after));
+            }
+            if (releasedAttachmentId != null) {
+                Instant releasedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+                outbox.append(OutboxEvent.create("member.photo.released", accountId,
+                        Map.of("attachmentId", releasedAttachmentId.toString(), "releasedAt", releasedAt.toString()),
+                        releasedAt));
             }
             return after;
         });

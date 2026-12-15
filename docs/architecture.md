@@ -148,6 +148,7 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
   `member.follow.v1`은 브로커 기본 보존 정책을 따른다.
 - 발행기는 토픽 설정이 확인될 때까지 매 주기 `KafkaAdmin.initialize()`를 다시 시도한다. 확인 전에는 `member.profile.v1` 이벤트와 같은 회원의 뒤 이벤트를 outbox에 남기고
   다른 회원의 이벤트는 발행한다. 첫 전송이 토픽을 브로커 기본 `delete` 정책으로 자동 생성해 탈퇴 기록이 만료되는 것을 막기 위해서다.
+  `member.photo.v1`도 설정 확인 전에 발행하지 않는다. 이 토픽은 압축하지 않고 시간·크기 보존 한도를 모두 `-1`로 선언해 해제 기록의 자동 만료를 막는다.
   기동 후 `KafkaAdmin.initialize()`는 실패하면 예외를 던지므로 발행기가 이를 미확인 상태로 처리하고 발행을 이어간다.
   토픽 설정 권한이 없으면 프로필 이벤트는 발행되지 않고 매 주기 `Kafka topic configuration is not confirmed` 경고 로그가 남는다.
 - 다중 인스턴스로 늘리기 전에 발행기가 한 곳에서만 실행되도록 보장해야 한다. 발행기가 겹치면 늦게 재전송된 `member.profile.updated`가
@@ -157,9 +158,15 @@ HTTP 진입점은 같은 경로의 내부 프로필 API와 함께 `ProfileContro
 
 ## 프로필 사진 연결 (#49)
 
-- 회원 문서는 사진을 `profileMedia` 내장 문서(`mediaId`, `fileName`, `contentType`, `fileSize`, `fileUrl`)로 저장한다. 프로필 조회·팔로우 목록은 미디어 서비스를 호출하지 않는다.
+- 회원 문서는 사진을 `profileMedia` 내장 문서(`mediaId`, `attachmentId`, `fileName`, `contentType`, `fileSize`, `fileUrl`)로 저장한다. 프로필 조회·팔로우 목록은 미디어 서비스를 호출하지 않는다.
 - `ProfileMediaPort`는 미디어 연결 준비를 맡고 `profile.adapter.out.media.MediaProfileAdapter`가 구현한다. Eureka의 `@LoadBalanced` `RestClient`로 `media-service`를 호출하며 연결 2초·응답 3초 제한을 둔다. 서비스 이름 조회를 위해 `eureka.client.fetch-registry`를 켠다.
-- `ProfileService.update`는 미디어 호출을 MongoDB 트랜잭션 밖에서 먼저 수행한다. 외부 호출 동안 트랜잭션을 열어 두지 않고, 호출이 실패하면 저장·이벤트 기록 없이 기존 사진을 유지한다.
+- `ProfileService.update`는 새 사진 연결 PUT을 MongoDB 트랜잭션 밖에서 먼저 수행한다. 연결 호출이 실패하면 저장·이벤트 기록 없이 기존 사진을 유지한다.
+- 사진 교체·제거는 같은 트랜잭션에서 읽은 이전 사진의 연결 ID로 `member.photo.released`를 Outbox에 기록한다. 동시 수정 충돌로 재시도하면 이전 사진도 다시 읽으므로 실제로 교체된 연결만 해제한다.
+- 과거 문서에 `attachmentId`가 없으면 변경 전에 같은 회원 ID·미디어 ID의 내부 GET으로 조회한다. 이 읽기 전용 조회만 트랜잭션 안에서 수행해 비교 대상과 해제 대상을 일치시킨다.
+  조회는 기존 2초·3초 제한을 사용하며 실패하면 프로필·이벤트 저장을 중단한다. 일괄 백필은 하지 않는다.
+- 공개 응답에는 내부 연결 ID를 추가하지 않는다. 같은 사진 유지·저장 실패·회원 소프트 삭제는 해제 이벤트를 만들지 않는다.
+- 접근 차단은 Kafka 수신 후에 수행하며 전달 지연 중 접근을 허용한다. 원본 삭제와 중복·지연 해제 및 탈퇴 원본 보관은 Media가 담당한다.
+- 해제 전달과 토픽 보존의 결정 근거는 [ADR](adr/0004-profile-photo-release.md)에 기록한다.
 - 미디어 토큰은 `security.ServiceTokenIssuer`가 미디어 서비스와만 공유하는 `MEMBER_MEDIA_JWT_SECRET`으로 서명한다. Gateway 등이 보유한 `INTERNAL_JWT_SECRET`과 분리해, 미디어가 사진 연결 토큰의 발급자를 회원 서비스로 확정할 수 있게 한다. 서명 형식은 Gateway `HmacInternalTokenIssuer`와 같다.
 - 탈퇴 정리는 `profileMedia`와 #49 이전 필드 `profileImageUrl`을 함께 제거한다. 기존 데이터 백필은 하지 않는다(#48).
 

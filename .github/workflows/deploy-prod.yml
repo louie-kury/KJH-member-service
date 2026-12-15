@@ -34,7 +34,7 @@ jobs:
           SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE || secrets.SPRING_PROFILES_ACTIVE }}
           MEMBER_MONGODB_URI: ${{ vars.MEMBER_MONGODB_URI || secrets.MEMBER_MONGODB_URI }}
           EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: ${{ vars.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE || secrets.EUREKA_CLIENT_SERVICEURL_DEFAULTZONE }}
-          KAFKA_BOOTSTRAP_SERVERS: ${{ vars.KAFKA_BOOTSTRAP_SERVERS || secrets.KAFKA_BOOTSTRAP_SERVERS }}
+          KAFKA_BOOTSTRAP_SERVERS: ${{ vars.MEMBER_PROD_KAFKA_BOOTSTRAP_SERVERS || '172.31.39.32:9092' }}
           MEMBER_OUTBOX_RELAY_ENABLED: 'true'
           EUREKA_INSTANCE_HOSTNAME: ${{ vars.EUREKA_INSTANCE_HOSTNAME || secrets.EUREKA_INSTANCE_HOSTNAME }}
         run: |
@@ -84,4 +84,13 @@ jobs:
           trap 'rm -rf -- "$remote"' EXIT
           service=$2
           docker compose --env-file "$remote/actions.env" -f "$remote/service.yml" up -d --no-deps --pull always --wait "$service"
+          for attempt in {1..45}; do
+            if docker logs --tail 1000 "$service" 2>&1 | grep -F 'Member relay confirmed Kafka topics' >/dev/null; then
+              echo 'Member relay confirmed Kafka topics'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Member Kafka topic initialization timed out' >&2
+          exit 1
           REMOTE

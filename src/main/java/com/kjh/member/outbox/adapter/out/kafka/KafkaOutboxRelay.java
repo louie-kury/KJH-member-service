@@ -53,6 +53,9 @@ public class KafkaOutboxRelay {
         if (!topicsConfigured) {
             try {
                 topicsConfigured = admin.initialize();
+                if (topicsConfigured) {
+                    LOGGER.info("Member relay confirmed Kafka topics");
+                }
             } catch (RuntimeException exception) {
                 // After startup KafkaAdmin throws instead of returning false; other topics still publish.
                 LOGGER.warn("Kafka topic configuration is not confirmed ({})", exception.getClass().getSimpleName());
@@ -78,7 +81,8 @@ public class KafkaOutboxRelay {
                 if (skipped.contains(event.aggregateUuid())) {
                     continue;
                 }
-                if (!topicsConfigured && event.topic().equals(KafkaTopicConfiguration.PROFILE_TOPIC)) {
+                if (!topicsConfigured && (event.topic().equals(KafkaTopicConfiguration.PROFILE_TOPIC)
+                        || event.topic().equals(KafkaTopicConfiguration.PHOTO_TOPIC))) {
                     skipped.add(event.aggregateUuid());
                     continue;
                 }
